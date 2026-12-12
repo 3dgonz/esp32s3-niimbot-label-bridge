@@ -71,9 +71,12 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_
 
 
 PRICE_FILL = 0.72  # price uses this share of the label, so it keeps a clear border
+REGULAR_FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"  # regular weight, not bold
+TALL_PRICE_FILL = 0.55  # smaller price for the 10 x 20 mm tall labels
 
 
-def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | None) -> Image.Image:
+def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | None,
+                fill: float = PRICE_FILL) -> Image.Image:
     """One label, upright: optional product name on top, big centred price below."""
     img = Image.new("L", (w, h), 255)
     draw = ImageDraw.Draw(img)
@@ -86,7 +89,7 @@ def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | N
         top_used += nh + margin
 
     avail_h = h - top_used - margin
-    price_font, pw, ph = fit_font(draw, price, int((w - 2 * margin) * PRICE_FILL), int(avail_h * PRICE_FILL),
+    price_font, pw, ph = fit_font(draw, price, int((w - 2 * margin) * fill), int(avail_h * fill),
                                   font_path or DEFAULT_BOLD_FONT)
     draw.text(((w - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
     return img
@@ -128,7 +131,7 @@ def render_tall_row(price: str, name: str | None, count: int = 4) -> Image.Image
     left = (WIDTH_PX - group_w) // 2  # 32 px each side
     img = Image.new("L", (WIDTH_PX, label_h), 255)
     for i in range(count):
-        cell = render_cell(price, name, label_h, label_w, DEFAULT_BOLD_FONT).rotate(90, expand=True)
+        cell = render_cell(price, name, label_h, label_w, REGULAR_FONT, fill=TALL_PRICE_FILL).rotate(90, expand=True)
         img.paste(cell, (left + i * label_w, 0))
     return img
 
