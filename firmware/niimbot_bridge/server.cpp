@@ -266,6 +266,7 @@ void putJob(JsonVariant out, const printer::JobPtr& j) {
   out["density"] = j->density;
   if (j->finishedAt) out["ms"] = j->finishedAt - j->queuedAt;
   if (j->error.length()) out["error"] = j->error;
+  if (j->errorCode.length()) out["error_code"] = j->errorCode;
 }
 
 // Queues a job; with wait, replies when it is done.
@@ -303,6 +304,7 @@ void statusInto(JsonDocument& d) {
     d["printer_battery_low"] = in.batteryPercent >= 0 && in.batteryPercent <= BATTERY_LOW_PERCENT;
   }
   d["last_error"] = printer::lastError();
+  d["last_error_code"] = printer::lastErrorCode();
   d["queued"] = printer::queued();
   d["offset_px"] = s.offsetPx;
   d["offset_mm"] = mm(s.offsetPx);
@@ -358,6 +360,7 @@ void printerInto(JsonDocument& d, bool fresh) {
   if (!in.checkedAt) w.add("no status yet: print something or ask with ?connect=true");
   else if (!fresh && !printer::connected()) w.add("printer is asleep or off: these values are from the last time it was connected");
   d["last_error"] = printer::lastError();
+  d["last_error_code"] = printer::lastErrorCode();
 }
 
 // ---------- routes ----------
@@ -452,18 +455,24 @@ void handle(WiFiClient& c, Request& r) {
     // connects when asked (?connect=true), so a status poll never wakes or holds the printer.
     String cp = queryParam(r.query, "connect");
     const bool wantConnect = cp == "1" || cp == "true" || cp == "yes";
-    bool fresh = false;
+    bool fresh = false, failed = false;
     if (!printer::busy() && (printer::connected() || wantConnect)) {
       auto job = std::make_shared<printer::Job>();
       job->kind = "status";
       if (printer::submit(job) != 0) {
         printer::waitFor(job, wantConnect ? 20000 : 8000);
         fresh = job->state == printer::JobState::Done;
+        failed = job->state == printer::JobState::Failed;
       }
     }
     JsonDocument d;
     printerInto(d, fresh);
-    sendJson(c, 200, d);
+    if (failed && wantConnect) {  // asked to connect and could not: say so with an error status
+      d["ok"] = false;
+      d["error"] = printer::lastError();
+      d["error_code"] = printer::lastErrorCode();
+    }
+    sendJson(c, failed && wantConnect ? 503 : 200, d);
     return;
   }
   if (r.method == "GET" && r.path.startsWith("/api/jobs/")) {

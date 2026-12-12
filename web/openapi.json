@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "NIIMBOT Label Bridge",
-    "version": "2.1.0",
-    "description": "Prints 10 x 20 mm labels on a NIIMBOT B1 (43 mm roll, 4 labels per row). Send label texts in fours; the bridge lays them out (long text shrinks and wraps), applies the saved paper offset and prints. Every /api route except /api/info needs the access key in the X-Token header (or Authorization: Bearer, or ?token=)."
+    "version": "2.2.0",
+    "description": "Prints 10 x 20 mm labels on a NIIMBOT B1 (43 mm roll, 4 labels per row). Send label texts in fours; the bridge lays them out (long text shrinks and wraps), applies the saved paper offset and prints. Every /api route except /api/info needs the access key in the X-Token header (or Authorization: Bearer, or ?token=). When the printer cannot print, the reply has status 503 and an error_code: printer_offline (off, out of range or held by the phone app: ask the user to turn it on, then send again), printer_connect_failed, printer_disconnected, printer_lid_open, printer_no_paper or printer_error. Failed jobs are not retried."
   },
   "components": {
     "securitySchemes": {
@@ -155,7 +155,7 @@
     "/api/printer": {
       "get": {
         "summary": "Printer battery, lid, paper, label roll, model, serial and firmware",
-        "description": "Reads live values when the printer is already connected and idle. Otherwise returns the last values it reported, with checked_s_ago; it does not wake or connect to the printer unless connect=true. Use battery_low or warnings to remind someone to charge it. The B1 reports battery in four steps (25, 50, 75, 100). roll counts come from the roll's RFID tag. null means the printer has not reported that value.",
+        "description": "Reads live values when the printer is already connected and idle. Otherwise returns the last values it reported, with checked_s_ago; it does not wake or connect to the printer unless connect=true. Use battery_low or warnings to remind someone to charge it. The B1 reports battery in four steps (25, 50, 75, 100). roll counts come from the roll's RFID tag and count printed rows (4 labels each). null means the printer has not reported that value.",
         "parameters": [
           {
             "name": "connect",

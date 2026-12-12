@@ -97,7 +97,20 @@ Rules for `labels`:
 | `POST /api/ota` | Firmware `.bin` as the body; restarts. |
 | `POST /api/reboot` | Restart. |
 
-Errors come back as `{"ok": false, "error": "label 2 is empty"}` with status 400 (bad request), 401 (key), or 503 (printer not reachable). Jobs print one at a time; others wait in a queue of 8.
+Errors come back as `{"ok": false, "error": "label 2 is empty"}` with status 400 (bad request), 401 (key), or 503 (printer problem). Jobs print one at a time; others wait in a queue of 8.
+
+Printer problems also carry an `error_code`, so a program can tell the user what to do:
+
+| `error_code` | Meaning |
+|---|---|
+| `printer_offline` | Printer not found: it is off, out of range, or held by the NIIMBOT phone app. Turn it on and send the job again. |
+| `printer_connect_failed` | Found but would not connect. Turn it off and on. |
+| `printer_disconnected` | Lost the printer mid-job. Check what printed, then send again. |
+| `printer_lid_open` | Lid open. Nothing was printed. |
+| `printer_no_paper` | No label roll. Nothing was printed. |
+| `printer_error` | The printer did not finish. Check the roll and lid. |
+
+When the printer is off, a print request fails after about 8 s (the time it spends looking for it) with 503 and `printer_offline`. Failed jobs are not kept for later: send the job again once the printer is on. Before printing, the bridge checks the printer answers and that the lid is closed and paper loaded. `/api/status` carries `last_error_code`.
 
 Older routes still work for raw bitmaps: `GET /status`, `POST /connect`, and `POST /print?rows=H&density=3&label=1` with an `H × 48`-byte body (1 bit per pixel, MSB leftmost, 1 = black). Raw bitmaps print as sent, without the offset.
 
@@ -114,7 +127,7 @@ Older routes still work for raw bitmaps: `GET /status`, `POST /connect`, and `PO
 - When the printer is connected and idle, the values are read live. When it is asleep or off, you get the last values and `checked_s_ago`; the bridge does not wake it. `?connect=true` scans and connects first (the printer must be on).
 - The values are also refreshed after every print, and `/api/status` carries `printer_battery_percent` and `printer_battery_low`.
 - The B1 reports battery in four steps: 25, 50, 75 and 100. `battery_low` is true at 25% or less, and `warnings` then says `battery low (25%): charge the printer`. A reminder can simply check `battery_low` or show `warnings`.
-- `roll` comes from the RFID tag on NIIMBOT rolls; `total` and `used` are the tag's own counts.
+- `roll` comes from the RFID tag on NIIMBOT rolls. `total`, `used` and `remaining` count printed rows (each row is 4 labels): on our roll `used` went up by 1 for each row printed.
 - `null` means the printer has not reported that value yet.
 
 ### From an ERP or order system

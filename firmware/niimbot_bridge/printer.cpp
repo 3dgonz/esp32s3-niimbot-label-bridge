@@ -32,12 +32,14 @@ std::deque<JobPtr> gJobs;           // recent jobs, newest last
 QueueHandle_t gQueue;               // job ids waiting to print
 uint32_t gNextId = 1;
 String gLastError;
+String gLastCode;                   // machine-readable reason for gLastError, see printer.h
 volatile bool gBusy = false;
 Info gInfo;                         // guarded by gStateMutex
 
-void setError(const String& msg) {
+void setError(const String& msg, const char* code = "printer_error") {
   xSemaphoreTake(gStateMutex, portMAX_DELAY);
   gLastError = msg;
+  gLastCode = msg.length() ? code : "";
   xSemaphoreGive(gStateMutex);
   if (msg.length()) Serial.println("ERR " + msg);
 }
@@ -127,7 +129,8 @@ bool connectPrinter() {
   scan->start(8, false);
   scan->clearResults();
   if (!cb.found) {
-    setError("printer not found (is it on, and not held by the phone app?)");
+    setError("Printer not found. Turn the printer on (and close the NIIMBOT phone app), then send the job again.",
+             "printer_offline");
     return false;
   }
 
@@ -136,7 +139,8 @@ bool connectPrinter() {
     gClient->setClientCallbacks(&gClientCb);
   }
   if (!gClient->connect(cb.addr)) {
-    setError("BLE connect failed");
+    setError("Found the printer but could not connect. Turn it off and on again, then send the job again.",
+             "printer_connect_failed");
     return false;
   }
   gClient->setMTU(517);
@@ -158,7 +162,7 @@ bool connectPrinter() {
   }
   if (chr == nullptr) {
     gClient->disconnect();
-    setError("no notify+write characteristic on printer");
+    setError("Connected, but this does not look like a NIIMBOT B1.", "printer_connect_failed");
     return false;
   }
 
@@ -174,7 +178,8 @@ bool connectPrinter() {
   if (!waitPacket(niim::RSP_CONNECT, rsp, 3000) || rsp.data.empty() || rsp.data[0] == 0 || rsp.data[0] == 90) {
     gClient->disconnect();
     gConnected = false;
-    setError("printer refused the connect handshake");
+    setError("The printer refused the connection. Close the NIIMBOT phone app, turn the printer off and on, then send the job again.",
+             "printer_connect_failed");
     return false;
   }
   gName = cb.name;
@@ -202,6 +207,13 @@ bool sendRows(const uint8_t* bits, uint16_t rows) {
     }
   }
   return true;
+}
+
+// Forgets a link that has stopped answering, so the next connect scans again.
+void dropLink() {
+  if (gClient != nullptr && gClient->isConnected()) gClient->disconnect();
+  gConnected = false;
+  gChr = nullptr;
 }
 
 // ---------- status ----------
@@ -307,6 +319,29 @@ bool readInfo() {
 bool printJob(Job& job) {
   if (!connectPrinter()) return false;
 
+  // Check the printer is really there and ready. The link can look up for a few seconds after
+  // the printer is switched off, so a missing answer means: drop it and look again.
+  if (!readInfo()) {
+    dropLink();
+    if (!connectPrinter()) return false;
+    if (!readInfo()) {
+      dropLink();
+      setError("The printer is not answering. Turn it off and on, then send the job again.", "printer_offline");
+      return false;
+    }
+  }
+  {
+    Info in = info();
+    if (in.lidClosed == 0) {
+      setError("The printer lid is open. Close it, then send the job again.", "printer_lid_open");
+      return false;
+    }
+    if (in.paperLoaded == 0) {
+      setError("There is no label roll in the printer. Load the roll, then send the job again.", "printer_no_paper");
+      return false;
+    }
+  }
+
   flushRx();
   sendCmd(niim::CMD_SET_DENSITY, {job.density});
   sendCmd(niim::CMD_SET_LABEL_TYPE, {job.labelType});
@@ -317,7 +352,8 @@ bool printJob(Job& job) {
     sendCmd(niim::CMD_PAGE_START);
     sendFrame(niim::pageSizeFrame(job.rowsPerPage, niim::PRINT_WIDTH_PX, 1));
     if (!sendRows(page, job.rowsPerPage)) {
-      setError("printer link dropped while sending page " + String(p + 1));
+      setError("The printer disconnected while printing (turned off or out of range?). Check what printed, then send the job again.",
+               "printer_disconnected");
       return false;
     }
     // Page end: the printer answers once it has taken the page. It may answer 0 while still busy
@@ -336,7 +372,8 @@ bool printJob(Job& job) {
       if (!accepted) delay(250);
     }
     if (!accepted) {
-      setError("printer did not accept page " + String(p + 1));
+      setError("The printer did not accept row " + String(p + 1) + ". Check the label roll and lid, then send the job again.",
+               "printer_error");
       return false;
     }
   }
@@ -356,7 +393,11 @@ bool printJob(Job& job) {
     if (!done) delay(300);
   }
   if (!done) {
-    setError(gConnected ? "timed out waiting for the printer to finish" : "printer link dropped while printing");
+    if (gConnected)
+      setError("The printer did not finish. Check the label roll and lid, then send the job again.", "printer_error");
+    else
+      setError("The printer disconnected while printing (turned off or out of range?). Check what printed, then send the job again.",
+               "printer_disconnected");
     return false;
   }
   sendCmd(niim::CMD_PRINT_END);
@@ -375,13 +416,13 @@ void worker(void*) {
     bool ok;
     if (job->kind == "connect" || job->kind == "status") {
       ok = connectPrinter() && readInfo();
-      if (!ok && gConnected) setError("printer did not answer the status request");
+      if (!ok && gConnected) setError("The printer did not answer. Turn it off and on, then try again.", "printer_error");
     } else {
       ok = printJob(*job);
-      if (ok) readInfo();  // the link is up anyway: refresh battery and roll after printing
+      if (ok) { setError(""); readInfo(); }  // the link is up anyway: refresh battery and roll
     }
     gBusy = false;
-    if (!ok) job->error = lastError();
+    if (!ok) { job->error = lastError(); job->errorCode = lastErrorCode(); }
     job->finishedAt = millis();
     job->state = ok ? JobState::Done : JobState::Failed;
     if (job->kind != "connect") job->bits.clear();  // free the bitmap; the record stays
@@ -450,6 +491,13 @@ Info info() {
 String lastError() {
   xSemaphoreTake(gStateMutex, portMAX_DELAY);
   String e = gLastError;
+  xSemaphoreGive(gStateMutex);
+  return e;
+}
+
+String lastErrorCode() {
+  xSemaphoreTake(gStateMutex, portMAX_DELAY);
+  String e = gLastCode;
   xSemaphoreGive(gStateMutex);
   return e;
 }

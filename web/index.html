@@ -178,6 +178,12 @@ const T = {
     lidOpen: "The printer lid is open", noRoll: "No label roll in the printer",
     asleep: "Printer is asleep or off: these values are from the last time it was connected.",
     noStatus: "No status yet. Press the button (the printer must be on) or print something.",
+    err_printer_offline: "Printer not found. Turn the printer on (and close the NIIMBOT phone app), then try again.",
+    err_printer_connect_failed: "Found the printer but could not connect. Turn it off and on again, then try again.",
+    err_printer_disconnected: "The printer disconnected while printing. Check what printed, then print again.",
+    err_printer_lid_open: "The printer lid is open. Close it, then try again.",
+    err_printer_no_paper: "There is no label roll in the printer. Load it, then try again.",
+    err_printer_error: "The printer did not finish. Check the label roll and lid, then try again.",
   },
   zh: {
     tokenTitle: "输入访问密钥", tokenHelp: "在已经登录的设备的“设置”里可以看到；或者长按 BOOT 键 5 秒，重设 Wi-Fi 并生成新密钥。",
@@ -204,7 +210,13 @@ const T = {
     never: "还没有", checking: "正在连接打印机…", lowBatt: (b) => `电量低（${b}%），该充电了`,
     lidOpen: "打印机上盖没合上", noRoll: "打印机里没有标签纸",
     asleep: "打印机已休眠或关机，下面是上次连接时的数据。",
-    noStatus: "还没有状态。打开打印机后按下面的按钮，或者打印一次。"
+    noStatus: "还没有状态。打开打印机后按下面的按钮，或者打印一次。",
+    err_printer_offline: "找不到打印机。请打开打印机（并关掉手机上的 NIIMBOT App）后再试。",
+    err_printer_connect_failed: "找到了打印机但连不上。请把打印机关掉再打开，然后再试。",
+    err_printer_disconnected: "打印中打印机断开了（关机或离太远？）。看看打出了多少，再重新打印。",
+    err_printer_lid_open: "打印机上盖没合上。合上后再试。",
+    err_printer_no_paper: "打印机里没有标签纸。装好纸后再试。",
+    err_printer_error: "打印机没有打完。请检查标签纸和上盖，然后再试。",
   },
 };
 let lang = localStorage.lang || (navigator.language.startsWith("zh") ? "zh" : "en");
@@ -216,13 +228,16 @@ let rows = JSON.parse(localStorage.rows || "null") || [["$2.00", "$2.00", "$2.00
 
 function msg(el, text, kind) { const d = $(el); d.innerHTML = ""; if (!text) return; const m = document.createElement("div"); m.className = "msg " + kind; m.textContent = text; d.appendChild(m); }
 
+// Printer problems come with an error_code; show those in the page's language.
+function errText(d) { return (d && d.error_code && T[lang]["err_" + d.error_code]) || (d && d.error) || "error"; }
+
 async function api(path, opts = {}) {
   const headers = Object.assign({ "X-Token": token }, opts.json ? { "Content-Type": "application/json" } : {});
   const res = await fetch(path, { method: opts.method || (opts.json ? "POST" : "GET"), headers, body: opts.json ? JSON.stringify(opts.json) : opts.body });
   if (res.status === 401) { showToken(); throw new Error(t("wrongKey")); }
   if (opts.raw) return res;
   const data = await res.json().catch(() => ({ ok: false, error: "HTTP " + res.status }));
-  if (!res.ok && res.status !== 202) throw new Error(data.error || "HTTP " + res.status);
+  if (!res.ok && res.status !== 202) { const e = new Error(errText(data)); e.data = data; throw e; }
   return data;
 }
 
@@ -277,7 +292,7 @@ function drawPrinter() {
 async function loadPrinter(connect) {
   if (connect) { msg("prnMsg", t("checking"), "info"); $("prnCheck").disabled = true; }
   try { printerInfo = await api("/api/printer" + (connect ? "?connect=true" : "")); printerInfo.fetchedAt = Date.now(); drawPrinter(); }
-  catch (e) { msg("prnMsg", e.message, "bad"); }
+  catch (e) { if (e.data && e.data.connected === false) { printerInfo = e.data; printerInfo.fetchedAt = Date.now(); drawPrinter(); } msg("prnMsg", e.message, "bad"); }
   finally { $("prnCheck").disabled = false; }
 }
 
@@ -334,7 +349,7 @@ async function preview() {
 async function follow(job, el, rowsCount) {
   for (;;) {
     if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); loadPrinter(false); return; }
-    if (job.state === "failed") { msg(el, t("failed") + job.error, "bad"); refresh(); return; }
+    if (job.state === "failed") { msg(el, t("failed") + errText(job), "bad"); refresh(); return; }
     msg(el, job.state === "printing" ? t("printing") : t("queued"), "info");
     await new Promise((r) => setTimeout(r, 1000));
     job = await api("/api/jobs/" + job.job);

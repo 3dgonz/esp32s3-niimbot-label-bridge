@@ -24,6 +24,7 @@ struct Job {
   uint16_t labels = 0;          // for reporting
   volatile JobState state = JobState::Queued;
   String error;
+  String errorCode;             // see lastErrorCode()
   uint32_t queuedAt = 0;
   uint32_t finishedAt = 0;
   uint16_t pagesDone = 0;
@@ -58,7 +59,7 @@ struct Info {
   bool rollTag = false;         // the roll's RFID tag was read
   String rollBarcode;
   String rollSerial;
-  int rollTotal = -1;           // labels on the roll, as the tag says
+  int rollTotal = -1;           // rows on the roll, as the tag says (1 row = 4 labels)
   int rollUsed = -1;
   int rollType = -1;            // NIIMBOT label type (1 = with gaps)
 };
@@ -71,6 +72,10 @@ bool busy();
 
 bool connected();
 String lastError();
+// Why the last job or connect failed, for programs: "printer_offline" (off, out of range or held by
+// the phone app), "printer_connect_failed", "printer_disconnected" (lost mid-job),
+// "printer_lid_open", "printer_no_paper" or "printer_error". Empty when the last one worked.
+String lastErrorCode();
 String printerName();
 int queued();                   // jobs waiting, not counting the one printing
 const char* stateName(JobState s);
