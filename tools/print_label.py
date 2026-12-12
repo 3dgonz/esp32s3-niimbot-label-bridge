@@ -5,6 +5,7 @@ Examples:
   export NIIM_BRIDGE_TOKEN='...'            # the BRIDGE_TOKEN from secrets.h
   python3 tools/print_label.py label.png
   python3 tools/print_label.py --text "Hello" --size 48
+  python3 tools/print_label.py --price '$2.00' --name "Apples 1kg"
   python3 tools/print_label.py --status
   python3 tools/print_label.py label.png --bridge http://niimbot-bridge.local --density 3
 
@@ -48,6 +49,45 @@ def render_text(text: str, size: int, font_path: str | None) -> Image.Image:
     return img
 
 
+DEFAULT_BOLD_FONT = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+
+
+def _font(path: str | None, size: int):
+    return ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+
+
+def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_path: str | None):
+    """Largest font that fits text inside max_w x max_h. Returns (font, text_w, text_h)."""
+    size = max(8, max_h)
+    while size > 8:
+        font = _font(font_path, size)
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+        if right - left <= max_w and bottom - top <= max_h:
+            return font, right - left, bottom - top
+        size -= 2
+    font = _font(font_path, 8)
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    return font, right - left, bottom - top
+
+
+def render_price(price: str, name: str | None, height: int, font_path: str | None) -> Image.Image:
+    """Price label: optional product name on top, big centred price below."""
+    img = Image.new("L", (WIDTH_PX, height), 255)
+    draw = ImageDraw.Draw(img)
+    margin = 8
+    top_used = margin
+
+    if name:
+        name_font, nw, nh = fit_font(draw, name, WIDTH_PX - 2 * margin, int(height * 0.25), font_path)
+        draw.text(((WIDTH_PX - nw) // 2, top_used), name, fill=0, font=name_font)
+        top_used += nh + margin
+
+    avail_h = height - top_used - margin
+    price_font, pw, ph = fit_font(draw, price, WIDTH_PX - 2 * margin, avail_h, font_path or DEFAULT_BOLD_FONT)
+    draw.text(((WIDTH_PX - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
+    return img
+
+
 def to_bits(img: Image.Image, threshold: int | None) -> tuple[int, bytes]:
     if threshold is None:
         bw = img.convert("1")                       # Floyd-Steinberg dithering
@@ -79,6 +119,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("image", nargs="?", help="PNG/JPEG/any Pillow-readable image")
     p.add_argument("--text", help="print text instead of an image (\\n for new lines)")
+    p.add_argument("--price", help="price label, for example $2.00 (big and centred)")
+    p.add_argument("--name", help="optional product name above the price (with --price)")
+    p.add_argument("--height", type=int, default=120, help="price label height in px (120 = 15 mm at 203 dpi)")
     p.add_argument("--size", type=int, default=40, help="text font size in px (default 40)")
     p.add_argument("--font", help="path to a .ttf font for --text")
     p.add_argument("--threshold", type=int, help="black/white threshold 0-255 instead of dithering")
@@ -101,7 +144,9 @@ def main() -> None:
         print(json.dumps(request(args.bridge, args.token, "POST", "/connect"), indent=2))
         return
 
-    if args.text is not None:
+    if args.price is not None:
+        img = render_price(args.price, args.name, args.height, args.font)
+    elif args.text is not None:
         img = render_text(args.text.replace("\\n", "\n"), args.size, args.font)
     elif args.image:
         img = load_image(args.image)
