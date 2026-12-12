@@ -85,6 +85,12 @@ pre{background:var(--bg);padding:10px;border-radius:8px;overflow-x:auto;white-sp
   <button class="small" id="prnCheck" data-t="checkPrinter"></button>
 </section>
 <section class="card">
+  <h2 data-t="paperTitle"></h2>
+  <select id="paperSel"></select>
+  <p class="muted" id="paperSpec"></p>
+  <div id="paperMsg"></div>
+</section>
+<section class="card">
   <div class="offset">
     <div>
       <div class="muted" data-t="offsetTitle"></div>
@@ -158,11 +164,11 @@ const T = {
     network: "Network", scan: "Scan", networkName: "Network name", wifiPassword: "Wi-Fi password", deviceName: "Device name",
     accessKey: "Access key (token)", accessKeyHelp: "Every phone, computer or system that prints needs this key. Write it down.",
     saveConnect: "Save and connect", offsetTitle: "Paper offset", offsetHelp: "Every time you load the roll, print a test row. Each label shows a centre line and 1 mm ticks: if the line is not in the middle of the label, move it with the buttons (0.5 mm = 4 px) and test again. Saved on the device.",
-    testRow: "Print a test row (uses 4 labels)", printTitle: "Print labels", printHelp: "4 labels per row, every label needs text. Long text gets smaller and wraps.",
+    testRow: (n) => `Print a test row (uses ${n} labels)`, printTitle: "Print labels", printHelp: (n) => `${n} labels per row, every label needs text. Long text gets smaller and wraps.`,
     addRow: "Add a row", clearAll: "Clear all", fillRow: "Same text across", dupRow: "Copy row", delRow: "Delete",
     settingsTitle: "Settings", density: "Print darkness (1-5)", newKey: "New key", newKeyHelp: "A new key stops every client that uses the old one.",
     changeWifi: "Change Wi-Fi", firmware: "Firmware update", update: "Upload", reboot: "Restart", apiTitle: "Print from other systems (API)",
-    apiHelp: "Agents, ERP and scripts send 4 texts per row. The device lays them out, applies the paper offset and prints.",
+    apiHelp: (n) => `Agents, ERP and scripts send ${n} texts per row. The device lays them out, applies the paper offset and prints.`,
     right: "right", left: "left", centred: "centred", row: "Row", rows: "rows", labels: "labels",
     printN: (r) => `Print ${r} row${r > 1 ? "s" : ""}`, emptyLabels: (l) => `Fill in label ${l.join(", ")}`,
     queued: "Queued…", printing: "Printing…", printed: (r) => `Printed ${r} row${r > 1 ? "s" : ""}`, failed: "Failed: ",
@@ -178,6 +184,11 @@ const T = {
     lidOpen: "The printer lid is open", noRoll: "No label roll in the printer",
     asleep: "Printer is asleep or off: these values are from the last time it was connected.",
     noStatus: "No status yet. Press the button (the printer must be on) or print something.",
+    paperTitle: "Paper", paperSpec: (p) => `${p.labels_per_row} labels per row · ${p.label_mm} each · ${p.roll_mm} mm roll` + (p.rfid_barcode ? ` · RFID ${p.rfid_barcode}` : ""),
+    paperSaved: "Paper saved.", paperOk: (b) => `The printer has this roll loaded (RFID ${b}).`,
+    paperOther: (n) => `The printer has a different roll loaded: ${n}.`, useIt: "Use that paper",
+    paperUnknown: (b) => `The loaded roll is not in the list (RFID ${b}). Check it matches the paper above.`,
+    paperNotRead: "The roll in the printer has not been read yet: press Check printer now.",
     err_printer_offline: "Printer not found. Turn the printer on (and close the NIIMBOT phone app), then try again.",
     err_printer_connect_failed: "Found the printer but could not connect. Turn it off and on again, then try again.",
     err_printer_disconnected: "The printer disconnected while printing. Check what printed, then print again.",
@@ -191,11 +202,11 @@ const T = {
     network: "网络", scan: "扫描", networkName: "网络名称", wifiPassword: "Wi-Fi 密码", deviceName: "设备名称",
     accessKey: "访问密钥（Token）", accessKeyHelp: "手机、电脑或其他系统打印时都要用这个密钥，请记下来。",
     saveConnect: "保存并连接", offsetTitle: "纸张偏移", offsetHelp: "每次装纸后先打一排测试。每张标签印有中线和 1 mm 刻度：中线不在标签正中，就用按钮移动（0.5 mm = 4 px），再打一排确认。偏移保存在设备里。",
-    testRow: "打一排测试（用掉 4 张）", printTitle: "打印标签", printHelp: "每排 4 张，每张都要填内容。文字长了会自动缩小、折行。",
+    testRow: (n) => `打一排测试（用掉 ${n} 张）`, printTitle: "打印标签", printHelp: (n) => `每排 ${n} 张，每张都要填内容。文字长了会自动缩小、折行。`,
     addRow: "加一排", clearAll: "全部清空", fillRow: "整排同样", dupRow: "复制这排", delRow: "删除",
     settingsTitle: "设置", density: "打印浓度（1-5）", newKey: "换新密钥", newKeyHelp: "换新密钥后，用旧密钥的客户端都要更新。",
     changeWifi: "更换 Wi-Fi", firmware: "固件升级", update: "上传", reboot: "重启", apiTitle: "从其他系统打印（API）",
-    apiHelp: "Agent、ERP 和脚本每排发 4 段文字，设备负责排版、加上纸张偏移并打印。",
+    apiHelp: (n) => `Agent、ERP 和脚本每排发 ${n} 段文字，设备负责排版、加上纸张偏移并打印。`,
     right: "向右", left: "向左", centred: "居中", row: "第", rows: "排", labels: "张",
     printN: (r) => `打印 ${r} 排`, emptyLabels: (l) => `请填写第 ${l.join("、")} 张`,
     queued: "排队中…", printing: "打印中…", printed: (r) => `已打印 ${r} 排`, failed: "失败：",
@@ -211,6 +222,11 @@ const T = {
     lidOpen: "打印机上盖没合上", noRoll: "打印机里没有标签纸",
     asleep: "打印机已休眠或关机，下面是上次连接时的数据。",
     noStatus: "还没有状态。打开打印机后按下面的按钮，或者打印一次。",
+    paperTitle: "纸张", paperSpec: (p) => `每排 ${p.labels_per_row} 张 · 每张 ${p.label_mm} · ${p.roll_mm} mm 宽纸卷` + (p.rfid_barcode ? ` · RFID 条码 ${p.rfid_barcode}` : ""),
+    paperSaved: "纸张已保存。", paperOk: (b) => `打印机里装的就是这种纸（RFID 条码 ${b}）。`,
+    paperOther: (n) => `打印机里装的是另一种纸：${n}。`, useIt: "改用这种纸",
+    paperUnknown: (b) => `打印机里的纸不在列表里（RFID 条码 ${b}），请确认和上面选的纸一样。`,
+    paperNotRead: "还没读到打印机里的纸，按“现在检查打印机”就能识别。",
     err_printer_offline: "找不到打印机。请打开打印机（并关掉手机上的 NIIMBOT App）后再试。",
     err_printer_connect_failed: "找到了打印机但连不上。请把打印机关掉再打开，然后再试。",
     err_printer_disconnected: "打印中打印机断开了（关机或离太远？）。看看打出了多少，再重新打印。",
@@ -244,9 +260,9 @@ async function api(path, opts = {}) {
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh" : "en";
   $("langBtn").textContent = lang === "zh" ? "English" : "中文";
-  document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); });
+  document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t, perRow()); });
   $("ssidSelect").options[0] && ($("ssidSelect").options[0].textContent = t("pickNetwork"));
-  drawRows(); drawStatus(); drawApi(); drawPrinter();
+  drawRows(); drawStatus(); drawApi(); drawPrinter(); drawPaper();
 }
 
 function showToken() { $("tokenCard").classList.remove("hidden"); $("app").classList.add("hidden"); }
@@ -291,9 +307,43 @@ function drawPrinter() {
 }
 async function loadPrinter(connect) {
   if (connect) { msg("prnMsg", t("checking"), "info"); $("prnCheck").disabled = true; }
-  try { printerInfo = await api("/api/printer" + (connect ? "?connect=true" : "")); printerInfo.fetchedAt = Date.now(); drawPrinter(); }
+  try { printerInfo = await api("/api/printer" + (connect ? "?connect=true" : "")); printerInfo.fetchedAt = Date.now(); drawPrinter(); drawPaper(); }
   catch (e) { if (e.data && e.data.connected === false) { printerInfo = e.data; printerInfo.fetchedAt = Date.now(); drawPrinter(); } msg("prnMsg", e.message, "bad"); }
   finally { $("prnCheck").disabled = false; }
+}
+
+let paperList = null;
+async function loadPapers() { try { paperList = await api("/api/papers"); drawPaper(); } catch (e) {} }
+function drawPaper() {
+  if (!paperList || !status) return;
+  const sel = $("paperSel"), cur = status.paper ? status.paper.id : paperList.selected;
+  sel.innerHTML = "";
+  for (const p of paperList.papers) {
+    const o = document.createElement("option"); o.value = p.id; o.textContent = lang === "zh" ? p.name_zh : p.name;
+    sel.appendChild(o);
+  }
+  sel.value = cur;
+  const p = paperList.papers.find((x) => x.id === cur);
+  $("paperSpec").textContent = p ? t("paperSpec", p) : "";
+  // What the printer says is loaded: from the last printer check, else from /api/papers.
+  const roll = printerInfo && printerInfo.roll;
+  const barcode = roll && roll.tag_read ? roll.barcode : paperList.detected_barcode;
+  const det = roll && roll.tag_read ? roll.paper : paperList.detected;
+  const box = $("paperMsg"); box.innerHTML = "";
+  if (!barcode) { msg("paperMsg", t("paperNotRead"), "info"); return; }
+  if (det === cur) { msg("paperMsg", t("paperOk", barcode), "ok"); return; }
+  if (!det) { msg("paperMsg", t("paperUnknown", barcode), "bad"); return; }
+  const dp = paperList.papers.find((x) => x.id === det);
+  msg("paperMsg", t("paperOther", dp ? (lang === "zh" ? dp.name_zh : dp.name) : det), "bad");
+  const b = document.createElement("button"); b.className = "small"; b.textContent = t("useIt"); b.onclick = () => setPaper(det);
+  box.appendChild(b);
+}
+async function setPaper(id) {
+  try {
+    status = await api("/api/settings", { json: { paper: id } });
+    msg("paperMsg", t("paperSaved"), "ok");
+    applyLang(); schedulePreview(); loadPapers();
+  } catch (e) { msg("paperMsg", e.message, "bad"); drawPaper(); }
 }
 
 function drawApi() {
@@ -302,27 +352,43 @@ function drawApi() {
 `curl -X POST http://${host}/api/print \\
   -H 'X-Token: ${token || "YOUR-KEY"}' \\
   -H 'Content-Type: application/json' \\
-  -d '{"labels": ["$2.00", "$2.00", "$3.50", "$3.50"]}'`;
+  -d '{"labels": ${JSON.stringify(Array.from({ length: perRow() }, (_, i) => (i < perRow() / 2 ? "$2.00" : "$3.50")))}}'`;
 }
 
 function saveRows() { localStorage.rows = JSON.stringify(rows); }
 
+// Labels per printed row for the selected paper.
+function perRow() { return (status && status.paper && status.paper.labels_per_row) || 4; }
+// Reflows the rows when the paper changes; a short last row gets empty boxes to fill in.
+function fitRows() {
+  const n = perRow();
+  if (rows.every((r) => r.length === n)) return;
+  const flat = rows.flat(), out = [];
+  for (let i = 0; i < flat.length; i += n) out.push(flat.slice(i, i + n));
+  if (!out.length) out.push([]);
+  const last = out[out.length - 1];
+  while (last.length < n) last.push("");
+  rows = out; saveRows();
+}
+
 function drawRows() {
+  fitRows();
+  const n = perRow();
   const box = $("rows"); box.innerHTML = "";
   rows.forEach((r, i) => {
     const no = document.createElement("div"); no.className = "rowno";
     no.textContent = lang === "zh" ? `第 ${i + 1} 排` : `Row ${i + 1}`;
     box.appendChild(no);
-    const g = document.createElement("div"); g.className = "row";
+    const g = document.createElement("div"); g.className = "row"; g.style.gridTemplateColumns = `repeat(${n},minmax(0,1fr))`;
     r.forEach((v, k) => {
-      const inp = document.createElement("input"); inp.value = v; inp.placeholder = `${i * 4 + k + 1}`;
+      const inp = document.createElement("input"); inp.value = v; inp.placeholder = `${i * n + k + 1}`;
       inp.oninput = () => { rows[i][k] = inp.value; inp.classList.toggle("err", !inp.value.trim()); saveRows(); schedulePreview(); };
       g.appendChild(inp);
     });
     box.appendChild(g);
     const bar = document.createElement("div"); bar.className = "rowbar";
     const mk = (key, fn) => { const b = document.createElement("button"); b.className = "small"; b.textContent = t(key); b.onclick = fn; bar.appendChild(b); };
-    mk("fillRow", () => { rows[i] = [r[0], r[0], r[0], r[0]]; saveRows(); drawRows(); schedulePreview(); });
+    mk("fillRow", () => { rows[i] = Array(n).fill(r[0]); saveRows(); drawRows(); schedulePreview(); });
     mk("dupRow", () => { rows.splice(i + 1, 0, [...r]); saveRows(); drawRows(); schedulePreview(); });
     if (rows.length > 1) mk("delRow", () => { rows.splice(i, 1); saveRows(); drawRows(); schedulePreview(); });
     box.appendChild(bar);
@@ -413,12 +479,13 @@ async function boot() {
   try { status = await api("/api/status"); } catch (e) { showToken(); return; }
   $("tokenCard").classList.add("hidden"); $("app").classList.remove("hidden");
   try { const s = await api("/api/settings"); $("showToken").value = s.token; } catch (e) {}
-  drawStatus(); drawApi(); drawRows(); preview(); loadPrinter(false);
+  applyLang(); preview(); loadPrinter(false); loadPapers();
   setInterval(refresh, 5000);
   setInterval(() => { if (printerInfo) drawPrinter(); }, 30000);
 }
 
 $("prnCheck").onclick = () => loadPrinter(true);
+$("paperSel").onchange = (e) => setPaper(e.target.value);
 $("langBtn").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.lang = lang; applyLang(); };
 $("tokenSave").onclick = () => { token = $("tokenInput").value.trim(); localStorage.token = token; boot(); };
 $("scanBtn").onclick = scan;
@@ -427,8 +494,8 @@ $("setupSave").onclick = saveWifi;
 $("openWifi").onclick = () => { $("setupCard").classList.remove("hidden"); $("setupName").value = status.name; $("setupToken").value = token; scan(); $("setupCard").scrollIntoView(); };
 document.querySelectorAll("[data-nudge]").forEach((b) => (b.onclick = () => nudge(+b.dataset.nudge)));
 $("testBtn").onclick = testRow;
-$("addRow").onclick = () => { rows.push(["", "", "", ""]); saveRows(); drawRows(); };
-$("clearAll").onclick = () => { if (confirm(t("confirmClear"))) { rows = [["", "", "", ""]]; saveRows(); drawRows(); schedulePreview(); } };
+$("addRow").onclick = () => { rows.push(Array(perRow()).fill("")); saveRows(); drawRows(); };
+$("clearAll").onclick = () => { if (confirm(t("confirmClear"))) { rows = [Array(perRow()).fill("")]; saveRows(); drawRows(); schedulePreview(); } };
 $("printBtn").onclick = printNow;
 $("saveSettings").onclick = async () => {
   try { const d = await api("/api/settings", { json: { name: $("setName").value.trim(), density: +$("setDensity").value } }); status = d; drawStatus(); msg("setMsg", d.restarting ? t("restarting") : t("saved"), "ok"); }

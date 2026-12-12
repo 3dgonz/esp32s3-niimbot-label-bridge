@@ -405,7 +405,7 @@ bool printJob(Job& job) {
 }
 
 void worker(void*) {
-  connectPrinter();  // best effort at boot; every job retries
+  if (connectPrinter()) readInfo();  // best effort at boot (battery, roll); every job retries
   for (;;) {
     uint32_t id;
     if (xQueueReceive(gQueue, &id, portMAX_DELAY) != pdTRUE) continue;

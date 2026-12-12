@@ -43,6 +43,7 @@ void begin() {
     cur.name = "NIIMBOT Bridge";
     cur.offsetPx = label::DEFAULT_OFFSET;
     cur.density = 3;
+    cur.paper = papers::defaultPaper().id;
     save();
     return;
   }
@@ -52,6 +53,7 @@ void begin() {
   cur.token = prefs.getString("token", "");
   cur.offsetPx = prefs.getInt("offset", label::DEFAULT_OFFSET);
   cur.density = prefs.getInt("density", 3);
+  cur.paper = prefs.getString("paper", papers::defaultPaper().id);
   if (cur.token.length() == 0) {
     cur.token = newToken();
     save();
@@ -67,6 +69,12 @@ void save() {
   prefs.putString("token", cur.token);
   prefs.putInt("offset", cur.offsetPx);
   prefs.putInt("density", cur.density);
+  prefs.putString("paper", cur.paper);
+}
+
+const papers::Paper& paper() {
+  const papers::Paper* p = papers::find(cur.paper.c_str());
+  return p ? *p : papers::defaultPaper();
 }
 
 void resetWifiAndToken() {

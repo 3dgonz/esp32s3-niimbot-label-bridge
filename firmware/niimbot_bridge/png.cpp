@@ -37,14 +37,18 @@ void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_
 
 }  // namespace
 
-std::vector<uint8_t> encodePreview(const std::vector<uint8_t>& bits, int rows, bool guides, int offsetPx) {
+std::vector<uint8_t> encodePreview(const papers::Paper& p, const std::vector<uint8_t>& bits, int rows, bool guides,
+                                   int offsetPx) {
   using namespace label;
   const int w = HEAD_PX;
   const int stride = w / 4;  // 2 bits per pixel
   // Palette: 0 white, 1 black, 2 label outline, 3 head outside the paper.
   enum { WHITE = 0, BLACK = 1, GUIDE = 2, OFFPAPER = 3 };
-  const int paperW = 43 * PX_PER_MM;
-  const int off = offsetPx < OFFSET_MIN ? OFFSET_MIN : (offsetPx > OFFSET_MAX ? OFFSET_MAX : offsetPx);
+  const int paperW = p.rollW;
+  const int off = clampOffset(p, offsetPx);
+  const int LABEL_H = p.labelH, LABEL_W = p.labelW, pitch = p.labelW + p.gap;
+  const int groupW = p.perRow * p.labelW + (p.perRow - 1) * p.gap;
+  const int GROUP_LEFT = papers::groupLeft(p);
   const int paperLeft = (HEAD_PX - paperW) / 2 + off;
 
   std::vector<uint8_t> raw;
@@ -61,8 +65,9 @@ std::vector<uint8_t> encodePreview(const std::vector<uint8_t>& bits, int rows, b
         if (guides) {
           if (x < paperLeft || x >= paperLeft + paperW) v = OFFPAPER;
           const int rel = x - (GROUP_LEFT + off);
-          const bool inGroup = rel >= 0 && rel < PER_ROW * LABEL_W;
-          const bool edgeX = inGroup && (rel % LABEL_W == 0 || rel % LABEL_W == LABEL_W - 1);
+          const int inCell = rel % pitch;
+          const bool inGroup = rel >= 0 && rel < groupW && inCell < LABEL_W;
+          const bool edgeX = inGroup && (inCell == 0 || inCell == LABEL_W - 1);
           const bool edgeY = inGroup && (ly == 0 || ly == LABEL_H - 1);
           if ((edgeX && (ly / 3) % 2 == 0) || (edgeY && (rel / 3) % 2 == 0)) v = GUIDE;
         }

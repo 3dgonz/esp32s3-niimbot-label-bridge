@@ -8,10 +8,19 @@
 namespace label {
 namespace {
 
-constexpr int BOX_W = LABEL_H;  // upright box: 160 px wide (along the feed)
-constexpr int BOX_H = LABEL_W;  // and 80 px tall (across the head)
-constexpr int INNER_W = BOX_W - 2 * MARGIN;
-constexpr int INNER_H = BOX_H - 2 * MARGIN;
+// Label geometry for one paper. The upright text box runs along the label's long side.
+struct Geo {
+  int perRow, labelW, labelH, pitch, left;
+  bool rotate;     // text box turned 90 degrees CCW (labels longer along the feed)
+  int boxW, boxH;  // upright text box
+  int innerW, innerH;
+  std::string size;
+  explicit Geo(const papers::Paper& p)
+      : perRow(p.perRow), labelW(p.labelW), labelH(p.labelH), pitch(p.labelW + p.gap),
+        left(papers::groupLeft(p)), rotate(p.labelH >= p.labelW),
+        boxW(rotate ? p.labelH : p.labelW), boxH(rotate ? p.labelW : p.labelH),
+        innerW(boxW - 2 * MARGIN), innerH(boxH - 2 * MARGIN), size(papers::sizeText(p)) {}
+};
 
 // Decodes UTF-8. Returns false on malformed input.
 bool decodeUtf8(const std::string& s, std::vector<uint32_t>& out) {
@@ -94,16 +103,17 @@ using Word = std::vector<int>;
 using Paragraph = std::vector<Word>;
 
 // Greedy wrap at one size. Returns false if a single word is wider than the label.
-bool wrap(const FontSize& fs, const std::vector<Paragraph>& paras, int spaceGlyph, std::vector<std::vector<int>>& lines) {
+bool wrap(const FontSize& fs, int innerW, const std::vector<Paragraph>& paras, int spaceGlyph,
+          std::vector<std::vector<int>>& lines) {
   lines.clear();
   for (const Paragraph& p : paras) {
     std::vector<int> line;
     for (const Word& w : p) {
-      if (widthOf(fs, w) > INNER_W) return false;
+      if (widthOf(fs, w) > innerW) return false;
       std::vector<int> candidate = line;
       if (!candidate.empty()) candidate.push_back(spaceGlyph);
       candidate.insert(candidate.end(), w.begin(), w.end());
-      if (line.empty() || widthOf(fs, candidate) <= INNER_W) {
+      if (line.empty() || widthOf(fs, candidate) <= innerW) {
         line.swap(candidate);
       } else {
         lines.push_back(line);
@@ -167,21 +177,21 @@ struct Laid {
   std::vector<std::vector<int>> lines;
 };
 
-bool layout(const std::string& text, Laid& out, std::string& err) {
+bool layout(const Geo& g, const std::string& text, Laid& out, std::string& err) {
   std::vector<Paragraph> paras;
   if (!parse(text, paras, err)) return false;
   const int space = glyphIndex(' ');
   for (int px = std::min(MAX_FONT_PX, FONT_MAX_PX); px >= MIN_FONT_PX; px--) {
     const FontSize& fs = sizeFor(px);
     std::vector<std::vector<int>> lines;
-    if (!wrap(fs, paras, space, lines)) continue;
+    if (!wrap(fs, g.innerW, paras, space, lines)) continue;
     const int lineH = fs.ascent + fs.descent;
-    if (static_cast<int>(lines.size()) * lineH > INNER_H) continue;
+    if (static_cast<int>(lines.size()) * lineH > g.innerH) continue;
     out.px = px;
     out.lines.swap(lines);
     return true;
   }
-  err = "is too long to fit on a 10 x 20 mm label, even at the smallest text size";
+  err = "is too long to fit on a " + g.size + " label, even at the smallest text size";
   return false;
 }
 
@@ -196,9 +206,11 @@ inline void setPixel(std::vector<uint8_t>& bits, int rowBase, int x, int y) {
   bits[static_cast<size_t>(rowBase + y) * BYTES_PER_ROW + x / 8] |= 0x80 >> (x % 8);
 }
 
-// Draws one laid-out label. (ux, uy) in the upright 160 x 80 box maps to head column
-// cellLeft + uy and feed row 159 - ux (90 degrees counter-clockwise: text reads bottom to top).
-void drawLabel(const Laid& laid, int cellLeft, int rowBase, std::vector<uint8_t>& bits) {
+// Draws one laid-out label. When the box is turned, (ux, uy) in the upright box maps to head
+// column cellLeft + uy and feed row labelH - 1 - ux (90 degrees counter-clockwise: text reads
+// bottom to top). Otherwise it maps straight to column cellLeft + ux, row uy.
+void drawLabel(const Geo& geo, const Laid& laid, int cellLeft, int rowBase, std::vector<uint8_t>& bits) {
+  const int BOX_W = geo.boxW, BOX_H = geo.boxH;
   const FontSize& fs = sizeFor(laid.px);
   const int lineH = fs.ascent + fs.descent;
 
@@ -233,7 +245,8 @@ void drawLabel(const Laid& laid, int cellLeft, int rowBase, std::vector<uint8_t>
           if (!(src[x / 8] & (0x80 >> (x % 8)))) continue;
           const int ux = gx + x, uy = gy + y;
           if (ux < 0 || ux >= BOX_W || uy < 0 || uy >= BOX_H) continue;
-          setPixel(bits, rowBase, cellLeft + uy, (LABEL_H - 1) - ux);
+          if (geo.rotate) setPixel(bits, rowBase, cellLeft + uy, (geo.labelH - 1) - ux);
+          else setPixel(bits, rowBase, cellLeft + ux, uy);
         }
       }
       pen16 += gl.adv16;
@@ -241,51 +254,59 @@ void drawLabel(const Laid& laid, int cellLeft, int rowBase, std::vector<uint8_t>
   }
 }
 
-int clampOffset(int offsetPx) { return std::max(OFFSET_MIN, std::min(OFFSET_MAX, offsetPx)); }
-
 }  // namespace
 
-bool fitLabel(const std::string& text, Fit& fit, std::string& err) {
+int maxRows(const papers::Paper& p) { return std::max(1, std::min(25, MAX_LINES_PER_JOB / p.labelH)); }
+
+int clampOffset(const papers::Paper& p, int offsetPx) {
+  const int lim = papers::offsetLimit(p);
+  return std::max(-lim, std::min(lim, offsetPx));
+}
+
+bool fitLabel(const papers::Paper& p, const std::string& text, Fit& fit, std::string& err) {
   Laid laid;
-  if (!layout(text, laid, err)) return false;
+  if (!layout(Geo(p), text, laid, err)) return false;
   fit.px = laid.px;
   fit.lines.clear();
   for (const auto& l : laid.lines) fit.lines.push_back(lineText(l));
   return true;
 }
 
-bool renderLabels(const std::vector<std::string>& labels, int offsetPx, std::vector<uint8_t>& bits,
-                  std::vector<Fit>& fits, std::string& err) {
+bool renderLabels(const papers::Paper& p, const std::vector<std::string>& labels, int offsetPx,
+                  std::vector<uint8_t>& bits, std::vector<Fit>& fits, std::string& err) {
+  const Geo g(p);
+  const size_t perRow = g.perRow;
   bits.clear();
   fits.clear();
-  if (labels.empty() || labels.size() % PER_ROW != 0) {
+  if (labels.empty() || labels.size() % perRow != 0) {
     const size_t n = labels.size();
-    const size_t need = n == 0 ? PER_ROW : (PER_ROW - n % PER_ROW);
-    err = "labels must come in fours (one printed row is 4 labels): got " + std::to_string(n) +
-          ", add " + std::to_string(need) + " more";
+    const size_t need = n == 0 ? perRow : (perRow - n % perRow);
+    const std::string groups = perRow == 4 ? "fours" : perRow == 2 ? "pairs" : "groups of " + std::to_string(perRow);
+    err = "labels must come in " + groups + " (one printed row is " + std::to_string(perRow) + " label" +
+          (perRow == 1 ? "" : "s") + "): got " + std::to_string(n) + ", add " + std::to_string(need) + " more";
     return false;
   }
-  const size_t rows = labels.size() / PER_ROW;
-  if (rows > static_cast<size_t>(MAX_ROWS_PER_JOB)) {
-    err = "too many labels in one job: the limit is " + std::to_string(MAX_ROWS_PER_JOB * PER_ROW);
+  const size_t rows = labels.size() / perRow;
+  if (rows > static_cast<size_t>(maxRows(p))) {
+    err = "too many labels in one job: the limit is " + std::to_string(maxRows(p) * perRow);
     return false;
   }
 
   std::vector<Laid> laid(labels.size());
   for (size_t i = 0; i < labels.size(); i++) {
     std::string why;
-    if (!layout(labels[i], laid[i], why)) {
+    if (!layout(g, labels[i], laid[i], why)) {
       err = "label " + std::to_string(i + 1) + " " + why;
       return false;
     }
   }
 
-  const int off = clampOffset(offsetPx);
-  bits.assign(rows * LABEL_H * BYTES_PER_ROW, 0);
+  const int off = clampOffset(p, offsetPx);
+  bits.assign(rows * g.labelH * BYTES_PER_ROW, 0);
   for (size_t i = 0; i < labels.size(); i++) {
-    const int rowBase = static_cast<int>(i / PER_ROW) * LABEL_H;
-    const int cellLeft = GROUP_LEFT + static_cast<int>(i % PER_ROW) * LABEL_W + off;
-    drawLabel(laid[i], cellLeft, rowBase, bits);
+    const int rowBase = static_cast<int>(i / perRow) * g.labelH;
+    const int cellLeft = g.left + static_cast<int>(i % perRow) * g.pitch + off;
+    drawLabel(g, laid[i], cellLeft, rowBase, bits);
     Fit f;
     f.px = laid[i].px;
     for (const auto& l : laid[i].lines) f.lines.push_back(lineText(l));
@@ -294,18 +315,22 @@ bool renderLabels(const std::vector<std::string>& labels, int offsetPx, std::vec
   return true;
 }
 
-void renderTestRow(int offsetPx, std::vector<uint8_t>& bits) {
-  const int off = clampOffset(offsetPx);
+void renderTestRow(const papers::Paper& p, int offsetPx, std::vector<uint8_t>& bits) {
+  const Geo g(p);
+  const int LABEL_H = g.labelH;
+  const int off = clampOffset(p, offsetPx);
+  // Ticks reach 4 mm each side, or less on narrow labels.
+  const int maxMm = std::max(1, std::min(4, (g.labelW / 2 - 2) / PX_PER_MM));
   bits.assign(LABEL_H * BYTES_PER_ROW, 0);
-  for (int i = 0; i < PER_ROW; i++) {
-    const int left = GROUP_LEFT + i * LABEL_W + off;
-    const int cx = left + LABEL_W / 2;
+  for (int i = 0; i < g.perRow; i++) {
+    const int left = g.left + i * g.pitch + off;
+    const int cx = left + g.labelW / 2;
     // Centre line, 4 px wide, along the whole label.
     for (int y = 6; y < LABEL_H - 6; y++)
       for (int x = cx - 2; x < cx + 2; x++) setPixel(bits, 0, x, y);
-    // Ticks every 1 mm out to 4 mm each side, at both ends; longer at 2 and 4 mm.
-    for (int mm = 1; mm <= 4; mm++) {
-      const int len = (mm % 2 == 0) ? 28 : 16;
+    // Ticks every 1 mm each side, at both ends; longer at 2 and 4 mm.
+    for (int mm = 1; mm <= maxMm; mm++) {
+      const int len = std::min((mm % 2 == 0) ? 28 : 16, LABEL_H / 2 - 8);
       for (int side = -1; side <= 1; side += 2) {
         const int tx = cx + side * mm * PX_PER_MM;
         for (int y = 6; y < 6 + len; y++)
@@ -315,9 +340,9 @@ void renderTestRow(int offsetPx, std::vector<uint8_t>& bits) {
           }
       }
     }
-    // A bar across the middle, from -4 mm to +4 mm, so the label edges are easy to compare.
+    // A bar across the middle, out to the last tick, so the label edges are easy to compare.
     for (int y = LABEL_H / 2 - 2; y < LABEL_H / 2 + 2; y++)
-      for (int x = cx - 4 * PX_PER_MM; x <= cx + 4 * PX_PER_MM; x++) setPixel(bits, 0, x, y);
+      for (int x = cx - maxMm * PX_PER_MM; x <= cx + maxMm * PX_PER_MM; x++) setPixel(bits, 0, x, y);
   }
 }
 

@@ -8,14 +8,14 @@ phone / laptop / agent / ERP ──Wi-Fi (web page or JSON API)──> ESP32-S3 
 
 The printer takes one Bluetooth client at a time. The bridge is that client: it queues jobs and serves every device on the network.
 
-It is built for one paper: the 43 mm roll with **four 10 × 20 mm labels in each row**. You send label texts in fours, and the bridge lays them out, turns them to read along the 20 mm side, applies the paper offset and prints.
+It is set up for our roll, the NIIMBOT T4\*20-300: 43 mm wide with **four 10 × 20 mm labels in each row**. You send label texts in full rows (fours on this roll), and the bridge lays them out, turns them to read along the 20 mm side, applies the paper offset and prints. Other rolls can be added to the paper list and picked in the web page (see [Paper](#paper)).
 
 ## Status
 
 - Printing on a real B1 (firmware 2.0.0): working. Single rows, two-row jobs, the calibration row, a queued second job and long text that wraps were all printed and checked with a camera.
 - Paper offset: measured from camera photos of the test row. At the saved +20 px the row was within 0.1 mm of the paper centre; a +8 px test moved it about 1.2 mm.
 - Web page, setup hotspot code and Wi-Fi firmware update (OTA): the page and OTA were used on the board; the hotspot path has not been tried on a fresh board yet.
-- Layout and PNG preview: host test in `tests/host/layout_test.cpp`.
+- Layout, paper list and PNG preview: host test in `tests/host/layout_test.cpp`.
 
 Protocol reference: [NiimBlueLib](https://github.com/MultiMote/niimbluelib) (MIT).
 
@@ -51,7 +51,8 @@ Optional: copy `firmware/niimbot_bridge/secrets.example.h` to `secrets.h` to pre
 ## Web page
 
 - **Paper offset**: the saved left/right shift for the whole row, with buttons for 0.5 mm and 1 px steps and a test-row button. Check it every time you load a roll.
-- **Print labels**: four boxes per row, "same text across", copy row, add row. The preview is drawn by the bridge, so it is exactly what prints.
+- **Paper**: pick the roll in use; the page says whether the printer's RFID reading matches it.
+- **Print labels**: one box per label in a row (four on the T4\*20-300), "same text across", copy row, add row. The preview is drawn by the bridge, so it is exactly what prints.
 - **Settings**: device name, darkness, access key, Wi-Fi, firmware update, restart.
 - English and Chinese; it follows the phone's language.
 
@@ -85,6 +86,7 @@ Rules for `labels`:
 |---|---|
 | `GET /api/info` | Name, version, setup state (no key). |
 | `GET /api/status` | Printer link, battery, queue, saved offset, darkness. |
+| `GET /api/papers` | The rolls the bridge knows, the selected one, and the one the printer reports (by RFID barcode). |
 | `GET /api/printer` | Battery, lid, paper, label roll left, model, serial, firmware, plus `warnings`. Add `?connect=true` to wake the link first. |
 | `POST /api/print` | `{"labels": [...], "offset_px"?, "density"?, "wait"?}`. Waits until printed (200) unless `"wait": false` (202 with a job id). |
 | `POST /api/preview` | Same body; returns a PNG with the paper and label outlines. |
@@ -92,7 +94,7 @@ Rules for `labels`:
 | `GET/PUT /api/offset` | Read or save the offset: `{"offset_px": 20}`, `{"offset_mm": 2.5}` or `{"nudge_px": -4}`. |
 | `GET /api/jobs/{id}` | State of a recent job: `queued`, `printing`, `done` or `failed`. |
 | `POST /api/connect` | Connect to the printer now. |
-| `GET/POST /api/settings` | Name, darkness, key (`new_token: true` makes one), Wi-Fi (`ssid`, `password`; restarts). |
+| `GET/POST /api/settings` | Name, darkness, paper (`paper`: an id from `/api/papers`), key (`new_token: true` makes one), Wi-Fi (`ssid`, `password`; restarts). |
 | `GET /api/wifi/scan` | Nearby networks. |
 | `POST /api/ota` | Firmware `.bin` as the body; restarts. |
 | `POST /api/reboot` | Restart. |
@@ -113,6 +115,20 @@ Printer problems also carry an `error_code`, so a program can tell the user what
 When the printer is off, a print request fails after about 8 s (the time it spends looking for it) with 503 and `printer_offline`. Failed jobs are not kept for later: send the job again once the printer is on. Before printing, the bridge checks the printer answers and that the lid is closed and paper loaded. `/api/status` carries `last_error_code`.
 
 Older routes still work for raw bitmaps: `GET /status`, `POST /connect`, and `POST /print?rows=H&density=3&label=1` with an `H × 48`-byte body (1 bit per pixel, MSB leftmost, 1 = black). Raw bitmaps print as sent, without the offset.
+
+### Paper
+
+The bridge knows which roll it is printing on: labels per row, label size and roll width. Pick it in
+the web page under **Paper**, or send `POST /api/settings {"paper": "t4x20-300-white"}`. Every print,
+preview and test row then follows that paper, and `labels` must come in that many per row.
+
+The printer reads the RFID tag on NIIMBOT rolls. When its barcode is in the list, `GET /api/printer`
+names the roll (`roll.paper`), and both it and the web page warn if it is not the selected paper.
+Known rolls, what we read from their tags, and how to add one: [docs/papers.md](docs/papers.md).
+
+| id | Roll | Per row | Label | RFID barcode |
+|---|---|---|---|---|
+| `t4x20-300-white` | NIIMBOT T4\*20-300, white | 4 | 10 × 20 mm | `03252119` |
 
 ### Printer status and charge reminders
 
@@ -158,7 +174,8 @@ The image, `--text` and older `--price` modes still render a bitmap on your comp
 ```bash
 # Layout and preview test on a computer
 c++ -std=c++17 -I firmware/niimbot_bridge tests/host/layout_test.cpp \
-    firmware/niimbot_bridge/layout.cpp firmware/niimbot_bridge/png.cpp -o /tmp/layout_test && /tmp/layout_test /tmp
+    firmware/niimbot_bridge/layout.cpp firmware/niimbot_bridge/png.cpp firmware/niimbot_bridge/papers.cpp \
+    -o /tmp/layout_test && /tmp/layout_test /tmp
 
 python3 tools/embed_web.py                       # after editing web/index.html or web/openapi.json
 python3 tools/make_font.py LiberationSans-Regular.ttf   # rebuild the glyph bitmaps
@@ -169,6 +186,7 @@ python3 tools/make_font.py LiberationSans-Regular.ttf   # rebuild the glyph bitm
 | `firmware/niimbot_bridge/net.*` | Wi-Fi, setup hotspot, BOOT reset, mDNS |
 | `firmware/niimbot_bridge/server.*` | HTTP server and API |
 | `firmware/niimbot_bridge/printer.*` | BLE link to the B1 and the print queue |
+| `firmware/niimbot_bridge/papers.*` | Known label rolls (size, labels per row, RFID barcode) |
 | `firmware/niimbot_bridge/layout.*` | Label text to bitmap: fitting, wrapping, offset, test row |
 | `firmware/niimbot_bridge/png.*` | Preview images |
 | `firmware/niimbot_bridge/settings.*` | Settings saved in flash |

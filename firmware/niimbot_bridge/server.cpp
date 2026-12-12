@@ -192,6 +192,31 @@ bool authorized(const Request& r) {
 
 float mm(int px) { return px / (float)label::PX_PER_MM; }
 
+const papers::Paper& curPaper() {
+  xSemaphoreTake(gSettingsMutex, portMAX_DELAY);
+  const papers::Paper& p = settings::paper();
+  xSemaphoreGive(gSettingsMutex);
+  return p;
+}
+
+void paperInto(JsonObject o, const papers::Paper& p) {
+  o["id"] = p.id;
+  o["name"] = p.name;
+  o["name_zh"] = p.nameZh;
+  o["labels_per_row"] = p.perRow;
+  o["label_mm"] = papers::sizeText(p).c_str();
+  o["label_w_px"] = p.labelW;
+  o["label_h_px"] = p.labelH;
+  o["gap_px"] = p.gap;
+  o["roll_mm"] = p.rollW / (float)label::PX_PER_MM;
+  o["label_type"] = p.labelType;
+  if (p.barcode[0]) o["rfid_barcode"] = p.barcode; else o["rfid_barcode"] = nullptr;
+  if (p.rollRows) o["roll_rows"] = p.rollRows; else o["roll_rows"] = nullptr;
+  o["max_labels_per_job"] = label::maxRows(p) * p.perRow;
+  o["offset_limit_px"] = papers::offsetLimit(p);
+  o["notes"] = p.notes;
+}
+
 int currentOffset() {
   xSemaphoreTake(gSettingsMutex, portMAX_DELAY);
   int v = settings::get().offsetPx;
@@ -228,9 +253,10 @@ bool readOffset(WiFiClient& c, JsonVariantConst body, int& offset, bool& given) 
     offset = (int)lroundf(body["offset_mm"].as<float>() * label::PX_PER_MM);
     given = true;
   }
-  if (given && (offset < label::OFFSET_MIN || offset > label::OFFSET_MAX)) {
-    sendError(c, 400, String("offset must be between ") + label::OFFSET_MIN + " and " + label::OFFSET_MAX +
-                          " px (" + mm(label::OFFSET_MIN) + " to " + mm(label::OFFSET_MAX) + " mm)");
+  const int lim = papers::offsetLimit(curPaper());
+  if (given && (offset < -lim || offset > lim)) {
+    sendError(c, 400, String("offset must be between ") + -lim + " and " + lim + " px (" + mm(-lim) + " to " +
+                          mm(lim) + " mm)");
     return false;
   }
   return true;
@@ -308,12 +334,14 @@ void statusInto(JsonDocument& d) {
   d["queued"] = printer::queued();
   d["offset_px"] = s.offsetPx;
   d["offset_mm"] = mm(s.offsetPx);
-  d["offset_min_px"] = label::OFFSET_MIN;
-  d["offset_max_px"] = label::OFFSET_MAX;
+  const papers::Paper& pp = curPaper();
+  d["offset_min_px"] = -papers::offsetLimit(pp);
+  d["offset_max_px"] = papers::offsetLimit(pp);
   d["density"] = s.density;
-  d["labels_per_row"] = label::PER_ROW;
-  d["label_mm"] = "10x20";
-  d["max_labels_per_job"] = label::MAX_ROWS_PER_JOB * label::PER_ROW;
+  d["labels_per_row"] = pp.perRow;
+  d["label_mm"] = papers::sizeText(pp).c_str();
+  d["max_labels_per_job"] = label::maxRows(pp) * pp.perRow;
+  paperInto(d["paper"].to<JsonObject>(), pp);
   d["uptime_s"] = millis() / 1000;
   d["free_heap"] = ESP.getFreeHeap();
 }
@@ -351,11 +379,24 @@ void printerInto(JsonDocument& d, bool fresh) {
     roll["used"] = in.rollUsed;
     roll["remaining"] = in.rollTotal >= in.rollUsed ? in.rollTotal - in.rollUsed : 0;
     roll["type"] = in.rollType;
+    const papers::Paper* det = papers::byBarcode(in.rollBarcode.c_str());
+    if (det) { roll["paper"] = det->id; roll["paper_name"] = det->name; roll["paper_name_zh"] = det->nameZh; }
+    else { roll["paper"] = nullptr; }
   }
+  const papers::Paper& sel = curPaper();
+  d["paper"] = sel.id;
   JsonArray w = d["warnings"].to<JsonArray>();
   if (in.batteryPercent >= 0 && in.batteryPercent <= BATTERY_LOW_PERCENT)
     w.add("battery low (" + String(in.batteryPercent) + "%): charge the printer");
   if (in.lidClosed == 0) w.add("printer lid is open");
+  if (in.rollTag) {
+    const papers::Paper* det = papers::byBarcode(in.rollBarcode.c_str());
+    if (det && det != &sel)
+      w.add(String("the loaded roll is ") + det->name + ", but the selected paper is " + sel.name +
+            ": change it in Settings > Paper");
+    else if (!det)
+      w.add("unknown roll (RFID barcode " + in.rollBarcode + "): check the selected paper matches it");
+  }
   if (in.paperLoaded == 0) w.add("no label roll in the printer");
   if (!in.checkedAt) w.add("no status yet: print something or ask with ?connect=true");
   else if (!fresh && !printer::connected()) w.add("printer is asleep or off: these values are from the last time it was connected");
@@ -421,7 +462,8 @@ void handle(WiFiClient& c, Request& r) {
     d["configured"] = net::configured();
     d["setup_hotspot"] = net::apActive();
     d["wifi"] = net::ip();
-    d["labels_per_row"] = label::PER_ROW;
+    d["labels_per_row"] = settings::paper().perRow;
+    d["paper"] = settings::paper().id;
     d["docs"] = "/openapi.json";
     sendJson(c, 200, d);
     return;
@@ -447,6 +489,20 @@ void handle(WiFiClient& c, Request& r) {
   if (r.method == "GET" && (r.path == "/api/status" || r.path == "/status")) {
     JsonDocument d;
     statusInto(d);
+    sendJson(c, 200, d);
+    return;
+  }
+  if (r.method == "GET" && r.path == "/api/papers") {
+    // The catalogue, the selected roll and the one the printer last reported (by RFID barcode).
+    JsonDocument d;
+    d["ok"] = true;
+    d["selected"] = curPaper().id;
+    printer::Info in = printer::info();
+    const papers::Paper* det = in.rollTag ? papers::byBarcode(in.rollBarcode.c_str()) : nullptr;
+    if (det) d["detected"] = det->id; else d["detected"] = nullptr;
+    if (in.rollTag) d["detected_barcode"] = in.rollBarcode; else d["detected_barcode"] = nullptr;
+    JsonArray a = d["papers"].to<JsonArray>();
+    for (int i = 0; i < papers::count(); i++) paperInto(a.add<JsonObject>(), papers::at(i));
     sendJson(c, 200, d);
     return;
   }
@@ -495,18 +551,19 @@ void handle(WiFiClient& c, Request& r) {
     bool given;
     if (!readOffset(c, body, offset, given)) return;
 
+    const papers::Paper& paper = curPaper();
     std::vector<uint8_t> bits;
     std::vector<label::Fit> fits;
     std::string err;
-    if (!label::renderLabels(labels, offset, bits, fits, err)) {
+    if (!label::renderLabels(paper, labels, offset, bits, fits, err)) {
       sendError(c, 400, err.c_str());
       return;
     }
-    const int rows = labels.size() / label::PER_ROW;
+    const int rows = labels.size() / paper.perRow;
 
     if (r.path == "/api/preview") {
       const bool guides = body["guides"].isNull() ? true : body["guides"].as<bool>();
-      std::vector<uint8_t> img = png::encodePreview(bits, rows * label::LABEL_H, guides, offset);
+      std::vector<uint8_t> img = png::encodePreview(paper, bits, rows * paper.labelH, guides, offset);
       sendBytes(c, 200, "image/png", img.data(), img.size());
       return;
     }
@@ -517,11 +574,13 @@ void handle(WiFiClient& c, Request& r) {
     job->kind = "labels";
     job->bits.swap(bits);
     job->pages = rows;
-    job->rowsPerPage = label::LABEL_H;
+    job->rowsPerPage = paper.labelH;
+    job->labelType = paper.labelType;
     job->density = density;
     job->offsetPx = offset;
     job->labels = labels.size();
     JsonDocument extra;
+    extra["paper"] = paper.id;
     JsonArray fa = extra["fits"].to<JsonArray>();
     for (auto& f : fits) {
       JsonObject o = fa.add<JsonObject>();
@@ -542,12 +601,14 @@ void handle(WiFiClient& c, Request& r) {
     if (!readOffset(c, body, offset, given)) return;
     auto job = std::make_shared<printer::Job>();
     job->kind = "test";
-    label::renderTestRow(offset, job->bits);
+    const papers::Paper& paper = curPaper();
+    label::renderTestRow(paper, offset, job->bits);
     job->pages = 1;
-    job->rowsPerPage = label::LABEL_H;
+    job->rowsPerPage = paper.labelH;
+    job->labelType = paper.labelType;
     job->density = settings::get().density;
     job->offsetPx = offset;
-    job->labels = label::PER_ROW;
+    job->labels = paper.perRow;
     const bool wait = body["wait"].isNull() ? true : body["wait"].as<bool>();
     runJob(c, job, wait);
     return;
@@ -570,8 +631,9 @@ void handle(WiFiClient& c, Request& r) {
       if (!readOffset(c, body, offset, given)) return;
       if (!given && !body["nudge_px"].isNull()) {
         offset += body["nudge_px"].as<int>();
-        if (offset < label::OFFSET_MIN || offset > label::OFFSET_MAX) {
-          sendError(c, 400, String("offset would leave the range ") + label::OFFSET_MIN + ".." + label::OFFSET_MAX + " px");
+        const int lim = papers::offsetLimit(curPaper());
+        if (offset < -lim || offset > lim) {
+          sendError(c, 400, String("offset would leave the range ") + -lim + ".." + lim + " px");
           return;
         }
         given = true;
@@ -586,8 +648,8 @@ void handle(WiFiClient& c, Request& r) {
     d["ok"] = true;
     d["offset_px"] = currentOffset();
     d["offset_mm"] = mm(currentOffset());
-    d["min_px"] = label::OFFSET_MIN;
-    d["max_px"] = label::OFFSET_MAX;
+    d["min_px"] = -papers::offsetLimit(curPaper());
+    d["max_px"] = papers::offsetLimit(curPaper());
     d["px_per_mm"] = label::PX_PER_MM;
     sendJson(c, 200, d);
     return;
@@ -627,6 +689,11 @@ void handle(WiFiClient& c, Request& r) {
       else s.token = t;
     }
     if (body["new_token"].as<bool>()) s.token = settings::newToken();
+    if (!body["paper"].isNull()) {
+      const char* pid = body["paper"].as<const char*>();
+      if (pid == nullptr || papers::find(pid) == nullptr) err = "unknown paper: see GET /api/papers for the ids";
+      else s.paper = pid;
+    }
     if (body["ssid"].is<const char*>()) {
       String ssid = body["ssid"].as<const char*>();
       if (ssid.length() == 0 || ssid.length() > 32) err = "ssid must be 1-32 characters";
