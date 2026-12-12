@@ -70,29 +70,42 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_
     return font, right - left, bottom - top
 
 
-def render_price(price: str, name: str | None, height: int, font_path: str | None, cells: int = 1) -> Image.Image:
-    """Price label. `cells` splits the 384 px row into equal labels, each with the same price.
-
-    Each cell: optional product name on top, big centred price below.
-    """
-    img = Image.new("L", (WIDTH_PX, height), 255)
+def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | None) -> Image.Image:
+    """One label, upright: optional product name on top, big centred price below."""
+    img = Image.new("L", (w, h), 255)
     draw = ImageDraw.Draw(img)
-    cell_w = WIDTH_PX // cells
-    margin = 4 if cells > 1 else 8
+    margin = 4 if w < 200 or h < 200 else 8
+    top_used = margin
 
+    if name:
+        name_font, nw, nh = fit_font(draw, name, w - 2 * margin, int(h * 0.25), font_path)
+        draw.text(((w - nw) // 2, top_used), name, fill=0, font=name_font)
+        top_used += nh + margin
+
+    avail_h = h - top_used - margin
+    price_font, pw, ph = fit_font(draw, price, w - 2 * margin, avail_h, font_path or DEFAULT_BOLD_FONT)
+    draw.text(((w - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
+    return img
+
+
+def render_price(price: str, name: str | None, length: int, font_path: str | None,
+                 cells: int = 1, vertical: bool = False) -> Image.Image:
+    """Price labels side by side across the 384 px head, each with the same price.
+
+    `cells` splits the 48 mm row into equal labels. `length` is the label size along the paper feed (rows).
+    With vertical=True each label is a tall strip and its text is turned 90 degrees, so it reads along the strip.
+    """
+    cell_w = WIDTH_PX // cells
+    img = Image.new("L", (WIDTH_PX, length), 255)
     for c in range(cells):
         x0 = c * cell_w
-        inner_w = cell_w - 2 * margin
-        top_used = margin
-
-        if name:
-            name_font, nw, nh = fit_font(draw, name, inner_w, int(height * 0.25), font_path)
-            draw.text((x0 + (cell_w - nw) // 2, top_used), name, fill=0, font=name_font)
-            top_used += nh + margin
-
-        avail_h = height - top_used - margin
-        price_font, pw, ph = fit_font(draw, price, inner_w, avail_h, font_path or DEFAULT_BOLD_FONT)
-        draw.text((x0 + (cell_w - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
+        if vertical:
+            # Draw upright in a landscape box (length x cell_w), then turn it to stand up in its cell.
+            upright = render_cell(price, name, length, cell_w, font_path)
+            cell = upright.rotate(90, expand=True)  # 90 degrees counter-clockwise: text reads bottom to top
+        else:
+            cell = render_cell(price, name, cell_w, length, font_path)
+        img.paste(cell, (x0, 0))
     return img
 
 
@@ -129,8 +142,9 @@ def main() -> None:
     p.add_argument("--text", help="print text instead of an image (\\n for new lines)")
     p.add_argument("--price", help="price label, for example $2.00 (big and centred)")
     p.add_argument("--name", help="optional product name above the price (with --price)")
-    p.add_argument("--height", type=int, default=120, help="price label height in px (120 = 15 mm at 203 dpi)")
+    p.add_argument("--height", type=int, help="label length along the paper in px (default 120 horizontal, 160 vertical; 8 px = 1 mm)")
     p.add_argument("--cells", type=int, default=1, help="split the 48 mm row into N labels, each with the same price (1, 2 or 4)")
+    p.add_argument("--vertical", action="store_true", help="turn each label's text 90 degrees (tall labels side by side)")
     p.add_argument("--size", type=int, default=40, help="text font size in px (default 40)")
     p.add_argument("--font", help="path to a .ttf font for --text")
     p.add_argument("--threshold", type=int, help="black/white threshold 0-255 instead of dithering")
@@ -156,7 +170,8 @@ def main() -> None:
     if args.price is not None:
         if args.cells not in (1, 2, 4):
             p.error("--cells must be 1, 2 or 4")
-        img = render_price(args.price, args.name, args.height, args.font, args.cells)
+        length = args.height or (160 if args.vertical else 120)
+        img = render_price(args.price, args.name, length, args.font, args.cells, args.vertical)
     elif args.text is not None:
         img = render_text(args.text.replace("\\n", "\n"), args.size, args.font)
     elif args.image:
