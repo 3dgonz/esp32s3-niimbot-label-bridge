@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NIIMBOT Bridge</title>
+<style>
+:root{--bg:#f4f4f2;--card:#fff;--text:#1d1d1b;--muted:#6b6b66;--line:#e2e2dc;--accent:#1f6feb;--ok:#1a7f37;--okbg:#e6f4ea;--bad:#b42318;--badbg:#fdecea;--warnbg:#fff4d6;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1e;--text:#ececea;--muted:#a3a39e;--line:#33332f;--accent:#58a6ff;--ok:#56d364;--okbg:#12301b;--bad:#ff7b72;--badbg:#3a1614;--warnbg:#3a2d0c;--warn:#f2cc60}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:720px;margin:0 auto;padding:12px 12px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px 12px}
+h1{font-size:18px;margin:0;font-weight:600}
+h2{font-size:16px;margin:0 0 10px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.pill{font-size:12px;padding:2px 10px;border-radius:99px;white-space:nowrap}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.bad{background:var(--badbg);color:var(--bad)}
+.muted{color:var(--muted);font-size:13px}
+button{font:inherit;white-space:nowrap;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+button:active{transform:scale(.98)}
+button.primary{background:var(--text);color:var(--card);border-color:var(--text)}
+button.small{padding:4px 8px;font-size:13px}
+input,select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);width:100%;min-width:0}
+input.err{border-color:var(--bad);background:var(--badbg)}
+.row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:4px}
+.rowbar{display:flex;gap:6px;justify-content:flex-end;margin-bottom:10px;flex-wrap:wrap}
+.rowno{font-size:12px;color:var(--muted);margin:2px 0}
+.offset{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.offval{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+.nudge{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;margin-top:8px}
+.nudge button{padding:8px 4px}
+.msg{font-size:13px;margin-top:8px;padding:8px 10px;border-radius:8px}
+.msg.ok{background:var(--okbg);color:var(--ok)}.msg.bad{background:var(--badbg);color:var(--bad)}.msg.info{background:var(--warnbg);color:var(--warn)}
+#preview{width:100%;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;background:#fff;display:block}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+label.f{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
+details summary{cursor:pointer;font-weight:600}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+pre{background:var(--bg);padding:10px;border-radius:8px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 id="devname">NIIMBOT Bridge</h1>
+  <div style="display:flex;gap:6px;align-items:center">
+    <span id="printerPill" class="pill bad">…</span>
+    <button class="small" id="langBtn">中文</button>
+  </div>
+</header>
+
+<section class="card hidden" id="tokenCard">
+  <h2 data-t="tokenTitle"></h2>
+  <p class="muted" data-t="tokenHelp"></p>
+  <div style="display:flex;gap:6px"><input id="tokenInput" autocomplete="off"><button class="primary" id="tokenSave" data-t="save"></button></div>
+  <div id="tokenMsg"></div>
+</section>
+
+<section class="card hidden" id="setupCard">
+  <h2 data-t="setupTitle"></h2>
+  <p class="muted" data-t="setupHelp"></p>
+  <label class="f" data-t="network"></label>
+  <div style="display:flex;gap:6px"><select id="ssidSelect"></select><button class="small" id="scanBtn" data-t="scan"></button></div>
+  <label class="f" data-t="networkName"></label><input id="ssidInput" autocomplete="off">
+  <label class="f" data-t="wifiPassword"></label><input id="passInput" type="password" autocomplete="off">
+  <label class="f" data-t="deviceName"></label><input id="setupName" value="NIIMBOT Bridge">
+  <label class="f" data-t="accessKey"></label><input id="setupToken" autocomplete="off">
+  <p class="muted" data-t="accessKeyHelp"></p>
+  <button class="primary" id="setupSave" data-t="saveConnect"></button>
+  <div id="setupMsg"></div>
+</section>
+
+<div id="app" class="hidden">
+<section class="card">
+  <div class="offset">
+    <div>
+      <div class="muted" data-t="offsetTitle"></div>
+      <div class="offval" id="offVal">–</div>
+      <div class="muted" id="offPx"></div>
+    </div>
+    <div class="nudge">
+      <button data-nudge="-4">◀ 0.5 mm</button>
+      <button data-nudge="-1">◀ 1 px</button>
+      <button data-nudge="1">1 px ▶</button>
+      <button data-nudge="4">0.5 mm ▶</button>
+    </div>
+  </div>
+  <p class="muted" data-t="offsetHelp"></p>
+  <button id="testBtn" data-t="testRow"></button>
+  <div id="offMsg"></div>
+</section>
+
+<section class="card">
+  <h2 data-t="printTitle"></h2>
+  <p class="muted" data-t="printHelp"></p>
+  <div id="rows"></div>
+  <div class="btns" style="margin-bottom:10px"><button id="addRow" data-t="addRow"></button><button id="clearAll" data-t="clearAll"></button></div>
+  <img id="preview" alt="">
+  <div id="previewMsg"></div>
+  <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+    <button class="primary" id="printBtn" style="flex:1"></button>
+  </div>
+  <div id="printMsg"></div>
+</section>
+
+<section class="card">
+  <details>
+    <summary data-t="settingsTitle"></summary>
+    <label class="f" data-t="deviceName"></label><input id="setName">
+    <label class="f" data-t="density"></label>
+    <select id="setDensity"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+    <div style="margin-top:10px"><button id="saveSettings" data-t="save"></button></div>
+    <div id="setMsg"></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <label class="f" data-t="accessKey"></label>
+    <div style="display:flex;gap:6px"><input id="showToken" readonly><button class="small" id="newToken" data-t="newKey"></button></div>
+    <p class="muted" data-t="newKeyHelp"></p>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <button id="openWifi" data-t="changeWifi"></button>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <label class="f" data-t="firmware"></label>
+    <div class="muted" id="fwInfo"></div>
+    <div style="display:flex;gap:6px;margin-top:6px"><input type="file" id="fwFile" accept=".bin"><button class="small" id="fwBtn" data-t="update"></button></div>
+    <div id="fwMsg"></div>
+    <div style="margin-top:14px"><button id="rebootBtn" data-t="reboot"></button></div>
+  </details>
+</section>
+
+<section class="card">
+  <details>
+    <summary data-t="apiTitle"></summary>
+    <p class="muted" data-t="apiHelp"></p>
+    <pre id="apiExample"></pre>
+    <p class="muted"><a href="/openapi.json" target="_blank">/openapi.json</a></p>
+  </details>
+</section>
+</div>
+</main>
+
+<script>
+const T = {
+  en: {
+    tokenTitle: "Enter the access key", tokenHelp: "Find it in Settings on a device that is already signed in, or hold the BOOT button for 5 s to reset Wi-Fi and get a new key.",
+    save: "Save", setupTitle: "Connect to Wi-Fi", setupHelp: "Pick the 2.4 GHz network this bridge should join. It restarts and then shows up on that network.",
+    network: "Network", scan: "Scan", networkName: "Network name", wifiPassword: "Wi-Fi password", deviceName: "Device name",
+    accessKey: "Access key (token)", accessKeyHelp: "Every phone, computer or system that prints needs this key. Write it down.",
+    saveConnect: "Save and connect", offsetTitle: "Paper offset", offsetHelp: "Every time you load the roll, print a test row. Each label shows a centre line and 1 mm ticks: if the line is not in the middle of the label, move it with the buttons (0.5 mm = 4 px) and test again. Saved on the device.",
+    testRow: "Print a test row (uses 4 labels)", printTitle: "Print labels", printHelp: "4 labels per row, every label needs text. Long text gets smaller and wraps.",
+    addRow: "Add a row", clearAll: "Clear all", fillRow: "Same text across", dupRow: "Copy row", delRow: "Delete",
+    settingsTitle: "Settings", density: "Print darkness (1-5)", newKey: "New key", newKeyHelp: "A new key stops every client that uses the old one.",
+    changeWifi: "Change Wi-Fi", firmware: "Firmware update", update: "Upload", reboot: "Restart", apiTitle: "Print from other systems (API)",
+    apiHelp: "Agents, ERP and scripts send 4 texts per row. The device lays them out, applies the paper offset and prints.",
+    right: "right", left: "left", centred: "centred", row: "Row", rows: "rows", labels: "labels",
+    printN: (r) => `Print ${r} row${r > 1 ? "s" : ""}`, emptyLabels: (l) => `Fill in label ${l.join(", ")}`,
+    queued: "Queued…", printing: "Printing…", printed: (r) => `Printed ${r} row${r > 1 ? "s" : ""}`, failed: "Failed: ",
+    saved: "Saved", restarting: "Saved. The bridge is restarting; open it again on your network in about 20 s.",
+    online: "Printer connected", offline: "Printer not connected", wrongKey: "That key is not right.", uploading: "Uploading…",
+    confirmNewKey: "Make a new key? Clients using the old key will stop working.", pickNetwork: "Pick a network…",
+    confirmReboot: "Restart the bridge?", confirmClear: "Clear all labels?", noneFound: "No networks found",
+    keyShown: (t) => `Saved. Your access key is ${t}`,
+  },
+  zh: {
+    tokenTitle: "输入访问密钥", tokenHelp: "在已经登录的设备的“设置”里可以看到；或者长按 BOOT 键 5 秒，重设 Wi-Fi 并生成新密钥。",
+    save: "保存", setupTitle: "连接 Wi-Fi", setupHelp: "选择桥接器要加入的 2.4 GHz 网络。保存后它会重启，然后出现在这个网络里。",
+    network: "网络", scan: "扫描", networkName: "网络名称", wifiPassword: "Wi-Fi 密码", deviceName: "设备名称",
+    accessKey: "访问密钥（Token）", accessKeyHelp: "手机、电脑或其他系统打印时都要用这个密钥，请记下来。",
+    saveConnect: "保存并连接", offsetTitle: "纸张偏移", offsetHelp: "每次装纸后先打一排测试。每张标签印有中线和 1 mm 刻度：中线不在标签正中，就用按钮移动（0.5 mm = 4 px），再打一排确认。偏移保存在设备里。",
+    testRow: "打一排测试（用掉 4 张）", printTitle: "打印标签", printHelp: "每排 4 张，每张都要填内容。文字长了会自动缩小、折行。",
+    addRow: "加一排", clearAll: "全部清空", fillRow: "整排同样", dupRow: "复制这排", delRow: "删除",
+    settingsTitle: "设置", density: "打印浓度（1-5）", newKey: "换新密钥", newKeyHelp: "换新密钥后，用旧密钥的客户端都要更新。",
+    changeWifi: "更换 Wi-Fi", firmware: "固件升级", update: "上传", reboot: "重启", apiTitle: "从其他系统打印（API）",
+    apiHelp: "Agent、ERP 和脚本每排发 4 段文字，设备负责排版、加上纸张偏移并打印。",
+    right: "向右", left: "向左", centred: "居中", row: "第", rows: "排", labels: "张",
+    printN: (r) => `打印 ${r} 排`, emptyLabels: (l) => `请填写第 ${l.join("、")} 张`,
+    queued: "排队中…", printing: "打印中…", printed: (r) => `已打印 ${r} 排`, failed: "失败：",
+    saved: "已保存", restarting: "已保存。桥接器正在重启，大约 20 秒后在你的网络里重新打开。",
+    online: "打印机已连接", offline: "打印机未连接", wrongKey: "密钥不对。", uploading: "上传中…",
+    confirmNewKey: "确定换新密钥？用旧密钥的客户端会失效。", pickNetwork: "选择网络…",
+    confirmReboot: "确定重启桥接器？", confirmClear: "确定清空所有标签？", noneFound: "没有找到网络",
+    keyShown: (t) => `已保存。访问密钥是 ${t}`,
+  },
+};
+let lang = localStorage.lang || (navigator.language.startsWith("zh") ? "zh" : "en");
+const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
+const $ = (id) => document.getElementById(id);
+let token = localStorage.token || "";
+let status = null, info = null;
+let rows = JSON.parse(localStorage.rows || "null") || [["$2.00", "$2.00", "$2.00", "$2.00"]];
+
+function msg(el, text, kind) { const d = $(el); d.innerHTML = ""; if (!text) return; const m = document.createElement("div"); m.className = "msg " + kind; m.textContent = text; d.appendChild(m); }
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "X-Token": token }, opts.json ? { "Content-Type": "application/json" } : {});
+  const res = await fetch(path, { method: opts.method || (opts.json ? "POST" : "GET"), headers, body: opts.json ? JSON.stringify(opts.json) : opts.body });
+  if (res.status === 401) { showToken(); throw new Error(t("wrongKey")); }
+  if (opts.raw) return res;
+  const data = await res.json().catch(() => ({ ok: false, error: "HTTP " + res.status }));
+  if (!res.ok && res.status !== 202) throw new Error(data.error || "HTTP " + res.status);
+  return data;
+}
+
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh" : "en";
+  $("langBtn").textContent = lang === "zh" ? "English" : "中文";
+  document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); });
+  $("ssidSelect").options[0] && ($("ssidSelect").options[0].textContent = t("pickNetwork"));
+  drawRows(); drawStatus(); drawApi();
+}
+
+function showToken() { $("tokenCard").classList.remove("hidden"); $("app").classList.add("hidden"); }
+
+function drawStatus() {
+  if (!status) return;
+  $("devname").textContent = status.name;
+  const p = $("printerPill");
+  p.textContent = status.printer_connected ? (t("online") + (status.printer ? " · " + status.printer : "")) : t("offline");
+  p.className = "pill " + (status.printer_connected ? "ok" : "bad");
+  const px = status.offset_px, mm = (px / 8).toFixed(px % 4 === 0 ? 1 : 3).replace(/0+$/, "").replace(/\.$/, "");
+  $("offVal").textContent = px === 0 ? "0 mm" : `${px > 0 ? "+" : "−"}${mm.replace("-", "")} mm`;
+  $("offPx").textContent = `${px > 0 ? "+" : ""}${px} px · ${px === 0 ? t("centred") : (px > 0 ? t("right") + " ▶" : "◀ " + t("left"))}`;
+  if (document.activeElement !== $("setName")) $("setName").value = status.name;
+  $("setDensity").value = status.density;
+  $("fwInfo").textContent = `v${status.version} · ${status.host} · ${status.wifi || "-"}`;
+}
+
+function drawApi() {
+  const host = status ? status.host : location.host;
+  $("apiExample").textContent =
+`curl -X POST http://${host}/api/print \\
+  -H 'X-Token: ${token || "YOUR-KEY"}' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"labels": ["$2.00", "$2.00", "$3.50", "$3.50"]}'`;
+}
+
+function saveRows() { localStorage.rows = JSON.stringify(rows); }
+
+function drawRows() {
+  const box = $("rows"); box.innerHTML = "";
+  rows.forEach((r, i) => {
+    const no = document.createElement("div"); no.className = "rowno";
+    no.textContent = lang === "zh" ? `第 ${i + 1} 排` : `Row ${i + 1}`;
+    box.appendChild(no);
+    const g = document.createElement("div"); g.className = "row";
+    r.forEach((v, k) => {
+      const inp = document.createElement("input"); inp.value = v; inp.placeholder = `${i * 4 + k + 1}`;
+      inp.oninput = () => { rows[i][k] = inp.value; inp.classList.toggle("err", !inp.value.trim()); saveRows(); schedulePreview(); };
+      g.appendChild(inp);
+    });
+    box.appendChild(g);
+    const bar = document.createElement("div"); bar.className = "rowbar";
+    const mk = (key, fn) => { const b = document.createElement("button"); b.className = "small"; b.textContent = t(key); b.onclick = fn; bar.appendChild(b); };
+    mk("fillRow", () => { rows[i] = [r[0], r[0], r[0], r[0]]; saveRows(); drawRows(); schedulePreview(); });
+    mk("dupRow", () => { rows.splice(i + 1, 0, [...r]); saveRows(); drawRows(); schedulePreview(); });
+    if (rows.length > 1) mk("delRow", () => { rows.splice(i, 1); saveRows(); drawRows(); schedulePreview(); });
+    box.appendChild(bar);
+  });
+  $("printBtn").textContent = t("printN", rows.length);
+}
+
+function emptyLabels() { const e = []; rows.flat().forEach((v, i) => { if (!v.trim()) e.push(i + 1); }); return e; }
+
+let pvTimer = null, pvUrl = null;
+function schedulePreview() { clearTimeout(pvTimer); pvTimer = setTimeout(preview, 350); }
+async function preview() {
+  const empty = emptyLabels();
+  if (empty.length) { msg("previewMsg", t("emptyLabels", empty), "bad"); return; }
+  try {
+    const res = await api("/api/preview", { json: { labels: rows.flat() }, raw: true });
+    if (!res.ok) { const d = await res.json(); msg("previewMsg", d.error, "bad"); return; }
+    const blob = await res.blob();
+    if (pvUrl) URL.revokeObjectURL(pvUrl);
+    pvUrl = URL.createObjectURL(blob); $("preview").src = pvUrl; msg("previewMsg", "");
+  } catch (e) { msg("previewMsg", e.message, "bad"); }
+}
+
+async function follow(job, el, rowsCount) {
+  for (;;) {
+    if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); return; }
+    if (job.state === "failed") { msg(el, t("failed") + job.error, "bad"); refresh(); return; }
+    msg(el, job.state === "printing" ? t("printing") : t("queued"), "info");
+    await new Promise((r) => setTimeout(r, 1000));
+    job = await api("/api/jobs/" + job.job);
+  }
+}
+
+async function printNow() {
+  const empty = emptyLabels();
+  if (empty.length) { msg("printMsg", t("emptyLabels", empty), "bad"); return; }
+  try { const j = await api("/api/print", { json: { labels: rows.flat(), wait: false } }); await follow(j, "printMsg", rows.length); }
+  catch (e) { msg("printMsg", e.message, "bad"); }
+}
+
+async function testRow() {
+  try { const j = await api("/api/test-row", { json: { wait: false } }); await follow(j, "offMsg", 1); }
+  catch (e) { msg("offMsg", e.message, "bad"); }
+}
+
+async function nudge(px) {
+  try { const d = await api("/api/offset", { method: "PUT", json: { nudge_px: px } }); status.offset_px = d.offset_px; drawStatus(); schedulePreview(); msg("offMsg", ""); }
+  catch (e) { msg("offMsg", e.message, "bad"); }
+}
+
+async function refresh() {
+  try { status = await api("/api/status"); drawStatus(); drawApi(); } catch (e) {}
+}
+
+async function scan() {
+  const sel = $("ssidSelect"); sel.innerHTML = `<option value="">${t("pickNetwork")}</option>`;
+  try {
+    const d = await api("/api/wifi/scan");
+    if (!d.networks.length) sel.innerHTML = `<option value="">${t("noneFound")}</option>`;
+    d.networks.sort((a, b) => b.rssi - a.rssi).forEach((n) => { const o = document.createElement("option"); o.value = n.ssid; o.textContent = `${n.ssid}  (${n.rssi} dBm${n.open ? "" : " 🔒"})`; sel.appendChild(o); });
+  } catch (e) { msg("setupMsg", e.message, "bad"); }
+}
+
+async function saveWifi() {
+  const ssid = $("ssidInput").value.trim();
+  if (!ssid) { msg("setupMsg", t("networkName"), "bad"); $("ssidInput").focus(); return; }
+  const body = { ssid, password: $("passInput").value, name: $("setupName").value.trim() || "NIIMBOT Bridge" };
+  const tk = $("setupToken").value.trim(); if (tk) body.token = tk;
+  try {
+    const d = await api("/api/settings", { json: body });
+    token = d.token; localStorage.token = token;
+    msg("setupMsg", t("keyShown", d.token) + " — " + t("restarting"), "ok");
+  } catch (e) { msg("setupMsg", e.message, "bad"); }
+}
+
+async function boot() {
+  applyLang();
+  info = await fetch("/api/info").then((r) => r.json()).catch(() => null);
+  if (info && (!info.configured || (info.setup_hotspot && !info.wifi))) {
+    $("setupCard").classList.remove("hidden");
+    $("setupName").value = info.name;
+    if (!info.configured) {
+      try { const s = await api("/api/settings"); $("setupToken").value = s.token; } catch (e) {}
+    }
+    scan();
+    if (!info.configured) return;
+  }
+  try { status = await api("/api/status"); } catch (e) { showToken(); return; }
+  $("tokenCard").classList.add("hidden"); $("app").classList.remove("hidden");
+  try { const s = await api("/api/settings"); $("showToken").value = s.token; } catch (e) {}
+  drawStatus(); drawApi(); drawRows(); preview();
+  setInterval(refresh, 5000);
+}
+
+$("langBtn").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.lang = lang; applyLang(); };
+$("tokenSave").onclick = () => { token = $("tokenInput").value.trim(); localStorage.token = token; boot(); };
+$("scanBtn").onclick = scan;
+$("ssidSelect").onchange = () => { if ($("ssidSelect").value) $("ssidInput").value = $("ssidSelect").value; };
+$("setupSave").onclick = saveWifi;
+$("openWifi").onclick = () => { $("setupCard").classList.remove("hidden"); $("setupName").value = status.name; $("setupToken").value = token; scan(); $("setupCard").scrollIntoView(); };
+document.querySelectorAll("[data-nudge]").forEach((b) => (b.onclick = () => nudge(+b.dataset.nudge)));
+$("testBtn").onclick = testRow;
+$("addRow").onclick = () => { rows.push(["", "", "", ""]); saveRows(); drawRows(); };
+$("clearAll").onclick = () => { if (confirm(t("confirmClear"))) { rows = [["", "", "", ""]]; saveRows(); drawRows(); schedulePreview(); } };
+$("printBtn").onclick = printNow;
+$("saveSettings").onclick = async () => {
+  try { const d = await api("/api/settings", { json: { name: $("setName").value.trim(), density: +$("setDensity").value } }); status = d; drawStatus(); msg("setMsg", d.restarting ? t("restarting") : t("saved"), "ok"); }
+  catch (e) { msg("setMsg", e.message, "bad"); }
+};
+$("newToken").onclick = async () => {
+  if (!confirm(t("confirmNewKey"))) return;
+  try { const d = await api("/api/settings", { json: { new_token: true } }); token = d.token; localStorage.token = token; $("showToken").value = token; drawApi(); }
+  catch (e) { msg("setMsg", e.message, "bad"); }
+};
+$("fwBtn").onclick = async () => {
+  const f = $("fwFile").files[0]; if (!f) return;
+  msg("fwMsg", t("uploading"), "info");
+  try { const d = await api("/api/ota", { method: "POST", body: f }); msg("fwMsg", d.message, "ok"); }
+  catch (e) { msg("fwMsg", e.message, "bad"); }
+};
+$("rebootBtn").onclick = async () => { if (confirm(t("confirmReboot"))) { await api("/api/reboot", { method: "POST" }).catch(() => {}); msg("fwMsg", t("restarting"), "info"); } };
+boot();
+</script>
+</body>
+</html>

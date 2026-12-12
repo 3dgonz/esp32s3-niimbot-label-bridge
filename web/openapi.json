@@ -1,0 +1,95 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "NIIMBOT Label Bridge",
+    "version": "2.0.0",
+    "description": "Prints 10 x 20 mm labels on a NIIMBOT B1 (43 mm roll, 4 labels per row). Send label texts in fours; the bridge lays them out (long text shrinks and wraps), applies the saved paper offset and prints. Every /api route except /api/info needs the access key in the X-Token header (or Authorization: Bearer, or ?token=)."
+  },
+  "components": {
+    "securitySchemes": { "token": { "type": "apiKey", "in": "header", "name": "X-Token" } },
+    "schemas": {
+      "Labels": {
+        "type": "object",
+        "required": ["labels"],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "description": "Label texts left to right, row after row. The count must be a multiple of 4 (one printed row = 4 labels) and every label must have text; otherwise the request is refused and nothing prints. A new line in a text starts a new line on the label.",
+            "items": { "type": "string" },
+            "minItems": 4,
+            "maxItems": 100,
+            "example": ["$2.00", "$2.00", "$3.50", "$3.50"]
+          },
+          "offset_px": { "type": "integer", "minimum": -32, "maximum": 32, "description": "Use this paper offset for this job only (8 px = 1 mm). Default: the saved offset." },
+          "offset_mm": { "type": "number", "description": "Same as offset_px, in mm." },
+          "density": { "type": "integer", "minimum": 1, "maximum": 5 },
+          "wait": { "type": "boolean", "default": true, "description": "true: reply when printing finishes. false: reply at once with a job id (202)." }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "job": { "type": "integer" },
+          "state": { "type": "string", "enum": ["queued", "printing", "done", "failed"] },
+          "rows": { "type": "integer" },
+          "labels": { "type": "integer" },
+          "offset_px": { "type": "integer" },
+          "offset_mm": { "type": "number" },
+          "ms": { "type": "integer" },
+          "error": { "type": "string" },
+          "fits": { "type": "array", "items": { "type": "object", "properties": { "px": { "type": "integer" }, "lines": { "type": "array", "items": { "type": "string" } } } } }
+        }
+      },
+      "Error": { "type": "object", "properties": { "ok": { "type": "boolean" }, "error": { "type": "string" } } }
+    }
+  },
+  "security": [{ "token": [] }],
+  "paths": {
+    "/api/info": { "get": { "summary": "Service name and version (no key needed)", "security": [], "responses": { "200": { "description": "info" } } } },
+    "/api/status": { "get": { "summary": "Printer link, queue, saved offset and settings", "responses": { "200": { "description": "status" } } } },
+    "/api/print": {
+      "post": {
+        "summary": "Print labels, 4 per row",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Labels" } } } },
+        "responses": {
+          "200": { "description": "printed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Job" } } } },
+          "202": { "description": "queued (wait=false)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Job" } } } },
+          "400": { "description": "refused: wrong count, empty label, unsupported character or text too long", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "printer not reachable or print failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/api/preview": {
+      "post": {
+        "summary": "PNG of what /api/print would print (same body), with the paper and label outlines in colour",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Labels" } } } },
+        "responses": { "200": { "description": "image/png" }, "400": { "description": "refused, same rules as /api/print" } }
+      }
+    },
+    "/api/test-row": {
+      "post": {
+        "summary": "Print one calibration row: a centre line and 1 mm ticks in each label. If the line is not centred, change the offset.",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "offset_px": { "type": "integer" }, "wait": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "printed" } }
+      }
+    },
+    "/api/offset": {
+      "get": { "summary": "Saved paper offset", "responses": { "200": { "description": "offset" } } },
+      "put": {
+        "summary": "Change and save the paper offset (positive moves the print the same way as on the test row's + side)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "offset_px": { "type": "integer" }, "offset_mm": { "type": "number" }, "nudge_px": { "type": "integer", "description": "add to the saved offset" } } } } } },
+        "responses": { "200": { "description": "saved" } }
+      }
+    },
+    "/api/jobs/{id}": { "get": { "summary": "State of a recent job", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "responses": { "200": { "description": "job" } } } },
+    "/api/connect": { "post": { "summary": "Connect to the printer now", "responses": { "200": { "description": "connected" } } } },
+    "/api/settings": {
+      "get": { "summary": "Settings including the access key", "responses": { "200": { "description": "settings" } } },
+      "post": { "summary": "Change name, density, token (or new_token: true), or Wi-Fi (ssid, password; restarts)", "responses": { "200": { "description": "saved" } } }
+    },
+    "/api/wifi/scan": { "get": { "summary": "Nearby Wi-Fi networks", "responses": { "200": { "description": "networks" } } } },
+    "/api/ota": { "post": { "summary": "Upload new firmware (.bin as the body); restarts", "responses": { "200": { "description": "updated" } } } },
+    "/api/reboot": { "post": { "summary": "Restart the bridge", "responses": { "200": { "description": "restarting" } } } }
+  }
+}

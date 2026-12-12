@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
-"""Send an image or a line of text to the NIIMBOT label bridge over Wi-Fi.
+"""Print on the NIIMBOT label bridge over Wi-Fi.
 
-Examples:
-  export NIIM_BRIDGE_TOKEN='...'            # the BRIDGE_TOKEN from secrets.h
+Labels (4 per row, laid out by the bridge, with the saved paper offset):
+  export NIIM_BRIDGE_TOKEN='...'            # the access key (web page > Settings)
+  python3 tools/print_label.py --labels '$2.00' '$2.00' '$3.50' '$3.50'
+  python3 tools/print_label.py --labels '$2.00' '$2.00' '$3.50' '$3.50' --preview row.png
+  python3 tools/print_label.py --test-row               # calibration row (uses 4 labels)
+  python3 tools/print_label.py --offset                 # show the saved paper offset
+  python3 tools/print_label.py --offset 24              # save a new offset (px, 8 px = 1 mm)
+  python3 tools/print_label.py --nudge -4               # move it 0.5 mm the other way
+
+Raw bitmaps (the tool renders, the bridge prints as-is, no offset applied):
   python3 tools/print_label.py label.png
   python3 tools/print_label.py --text "Hello" --size 48
   python3 tools/print_label.py --price '$2.00' --name "Apples 1kg"
@@ -149,16 +157,21 @@ def to_bits(img: Image.Image, threshold: int | None) -> tuple[int, bytes]:
     return rows, packed
 
 
-def request(bridge: str, token: str, method: str, path: str, body: bytes | None = None) -> dict:
+def request(bridge: str, token: str, method: str, path: str, body: bytes | dict | None = None, raw: bool = False):
+    ctype = "application/octet-stream"
+    if isinstance(body, dict):
+        body = json.dumps(body).encode("utf-8")
+        ctype = "application/json"
     req = urllib.request.Request(
         bridge.rstrip("/") + path,
         data=body,
         method=method,
-        headers={"X-Token": token, "Content-Type": "application/octet-stream"},
+        headers={"X-Token": token, "Content-Type": ctype},
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=200) as resp:
+            data = resp.read()
+            return data if raw else json.loads(data.decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")
         sys.exit(f"HTTP {e.code}: {detail}")
@@ -167,6 +180,12 @@ def request(bridge: str, token: str, method: str, path: str, body: bytes | None 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("image", nargs="?", help="PNG/JPEG/any Pillow-readable image")
+    p.add_argument("--labels", nargs="+", metavar="TEXT",
+                   help="label texts, 4 per row (8 for two rows, ...); every label needs text")
+    p.add_argument("--test-row", action="store_true", help="print a calibration row with the saved offset")
+    p.add_argument("--offset", nargs="?", const="show", metavar="PX",
+                   help="show the saved paper offset, or save a new one in px (8 px = 1 mm)")
+    p.add_argument("--nudge", type=int, metavar="PX", help="change the saved offset by this many px")
     p.add_argument("--text", help="print text instead of an image (\\n for new lines)")
     p.add_argument("--price", help="price label, for example $2.00 (big and centred)")
     p.add_argument("--name", help="optional product name above the price (with --price)")
@@ -196,6 +215,28 @@ def main() -> None:
         return
     if args.connect:
         print(json.dumps(request(args.bridge, args.token, "POST", "/connect"), indent=2))
+        return
+    if args.offset is not None or args.nudge is not None:
+        if args.nudge is not None:
+            result = request(args.bridge, args.token, "PUT", "/api/offset", {"nudge_px": args.nudge})
+        elif args.offset == "show":
+            result = request(args.bridge, args.token, "GET", "/api/offset")
+        else:
+            result = request(args.bridge, args.token, "PUT", "/api/offset", {"offset_px": int(args.offset)})
+        print(json.dumps(result, indent=2))
+        return
+    if args.test_row:
+        print(json.dumps(request(args.bridge, args.token, "POST", "/api/test-row", {})))
+        return
+    if args.labels:
+        body = {"labels": args.labels, "density": args.density}
+        if args.preview:
+            png = request(args.bridge, args.token, "POST", "/api/preview", body, raw=True)
+            with open(args.preview, "wb") as f:
+                f.write(png)
+            print(f"preview saved: {args.preview}")
+            return
+        print(json.dumps(request(args.bridge, args.token, "POST", "/api/print", body), indent=2))
         return
 
     if args.price is not None and args.tall:

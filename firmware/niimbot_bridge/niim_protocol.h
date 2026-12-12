@@ -37,6 +37,7 @@ enum Cmd : uint8_t {
   // Responses (printer -> client).
   RSP_CONNECT = 0xC2,
   RSP_PRINT_STATUS = 0xB3,
+  RSP_PAGE_END = 0xE4,
 };
 
 struct Packet {

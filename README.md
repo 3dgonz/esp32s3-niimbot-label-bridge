@@ -1,91 +1,155 @@
 # NIIMBOT Label Bridge
 
-Print labels on a NIIMBOT B1 from any device on your Wi-Fi. An ESP32-S3 sits between them: it talks to the printer over Bluetooth Low Energy, and every other device talks to it over HTTP.
+Print price labels on a NIIMBOT B1 from any phone, computer, AI agent or ERP on your Wi-Fi. An ESP32-S3 sits between them: it talks to the printer over Bluetooth Low Energy, and everything else talks to it over HTTP.
 
 ```
-phone / laptop / script ──Wi-Fi (HTTP + token)──> ESP32-S3 ──BLE──> NIIMBOT B1
+phone / laptop / agent / ERP ──Wi-Fi (web page or JSON API)──> ESP32-S3 ──BLE──> NIIMBOT B1
 ```
 
-The printer accepts only one Bluetooth client at a time. The bridge is that client, so it queues jobs and serves all the Wi-Fi devices.
+The printer takes one Bluetooth client at a time. The bridge is that client: it queues jobs and serves every device on the network.
+
+It is built for one paper: the 43 mm roll with **four 10 × 20 mm labels in each row**. You send label texts in fours, and the bridge lays them out, turns them to read along the 20 mm side, applies the paper offset and prints.
 
 ## Status
 
-- Protocol framing and bitmap packets: unit-checked on the host (`firmware/niimbot_bridge/niim_protocol.cpp`).
-- Firmware: compiles for ESP32-S3 with the Arduino ESP32 core 3.3.12.
-- Printing on a real B1: working. Text and price labels were printed on a 43 mm roll, and the label offset was tuned from test prints.
+- Printing on a real B1 (firmware 2.0.0): working. Single rows, two-row jobs, the calibration row, a queued second job and long text that wraps were all printed and checked with a camera.
+- Paper offset: measured from camera photos of the test row. At the saved +20 px the row was within 0.1 mm of the paper centre; a +8 px test moved it about 1.2 mm.
+- Web page, setup hotspot code and Wi-Fi firmware update (OTA): the page and OTA were used on the board; the hotspot path has not been tried on a fresh board yet.
+- Layout and PNG preview: host test in `tests/host/layout_test.cpp`.
 
 Protocol reference: [NiimBlueLib](https://github.com/MultiMote/niimbluelib) (MIT).
 
 ## Hardware
 
-- An ESP32-S3 board with Wi-Fi and BLE (tested target: YD-ESP32-23 N16R8).
-- A NIIMBOT B1 with the Bluetooth switched on. Close the official app first.
+- An ESP32-S3 board with Wi-Fi and BLE, 16 MB flash and PSRAM (tested: YD-ESP32-23 N16R8).
+- A NIIMBOT B1 with Bluetooth on. Close the official app first.
 
-## Firmware
+## Flash the firmware
 
-1. Copy the secrets template and fill it in:
-   ```bash
-   cp firmware/niimbot_bridge/secrets.example.h firmware/niimbot_bridge/secrets.h
-   ```
-   Use a 2.4 GHz Wi-Fi network and a long random `BRIDGE_TOKEN`. `secrets.h` is git-ignored.
-2. Build and flash:
-   ```bash
-   arduino-cli compile -b esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=16M,PSRAM=opi firmware/niimbot_bridge
-   arduino-cli upload  -p /dev/cu.usbserial-XXXX -b esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=16M,PSRAM=opi firmware/niimbot_bridge
-   ```
-3. Open the serial monitor at 115200. You should see `BOOT niimbot-bridge ip=... `. The board is also advertised as `niimbot-bridge.local` over mDNS.
+Needs the Arduino ESP32 core 3.3.x and the ArduinoJson 7 library:
 
-## HTTP API
+```bash
+arduino-cli lib install ArduinoJson
+FQBN='esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB'
+arduino-cli compile -b "$FQBN" --output-dir build firmware/niimbot_bridge
+arduino-cli upload  -b "$FQBN" --input-dir build -p /dev/cu.usbserial-XXXX firmware/niimbot_bridge
+```
 
-Every route except `GET /` needs the token in the `X-Token` header or as `?token=`. A wrong token gets `403`.
+The partition scheme matters: it leaves room for two 3 MB app slots, which over-the-air updates need. After the first USB flash, later updates can go over Wi-Fi (Settings > Firmware update on the web page, or `POST /api/ota`).
+
+## First setup
+
+1. Power the board. With no Wi-Fi saved it starts an open hotspot called `NIIMBOT-Bridge-XXXX`.
+2. Join it from a phone. The setup page opens by itself (otherwise go to `http://192.168.4.1/`).
+3. Pick your 2.4 GHz network, enter the password, and write down the **access key** shown on the page. The bridge restarts and joins your network.
+4. Open `http://niimbot-bridge.local/` (or the board's IP address) and enter the access key once. The browser remembers it.
+
+If Wi-Fi is down for more than 30 s, the hotspot comes back so you can fix it (changing settings then needs the access key). **Hold BOOT for 5 seconds** to forget Wi-Fi, make a new access key and start the hotspot again.
+
+Optional: copy `firmware/niimbot_bridge/secrets.example.h` to `secrets.h` to pre-load Wi-Fi and a key on the first boot.
+
+## Web page
+
+- **Paper offset**: the saved left/right shift for the whole row, with buttons for 0.5 mm and 1 px steps and a test-row button. Check it every time you load a roll.
+- **Print labels**: four boxes per row, "same text across", copy row, add row. The preview is drawn by the bridge, so it is exactly what prints.
+- **Settings**: device name, darkness, access key, Wi-Fi, firmware update, restart.
+- English and Chinese; it follows the phone's language.
+
+## Paper offset
+
+The roll sits a little left or right each time it is loaded, so the bridge keeps one offset for the whole row (8 px = 1 mm, range ±32 px).
+
+1. Print a test row (web page, `POST /api/test-row`, or `print_label.py --test-row`). Each label gets a centre line and 1 mm ticks.
+2. If the centre line is not in the middle of the label, move the offset (0.5 mm = 4 px) and test again.
+
+With a camera over the paper exit, `tools/camera_calibrate.py --print --apply` does both steps: it prints a test row, takes a photo, finds the paper edges and the four centre lines, and saves the corrected offset.
+
+## JSON API
+
+Every `/api` route except `/api/info` needs the access key: `X-Token: KEY` (or `Authorization: Bearer KEY`, or `?token=KEY`). The full description is at `/openapi.json` on the bridge, which agents can read directly.
+
+```bash
+curl -X POST http://niimbot-bridge.local/api/print \
+  -H 'X-Token: KEY' -H 'Content-Type: application/json' \
+  -d '{"labels": ["$2.00", "$2.00", "$3.50", "$3.50"]}'
+```
+
+Rules for `labels`:
+
+- Left to right, row after row. The count must be **4, 8, 12, …** (at most 100).
+- **Every label needs text.** An empty or blank label refuses the whole job; nothing prints.
+- Long text gets smaller (31 px down to 12 px) and wraps at spaces; a new line in the text forces a line break. Text that still does not fit is refused, never cut off.
+- Characters: Latin letters, digits, punctuation, Latin-1 and Māori macrons. Others (for example Chinese) are refused with the characters named.
 
 | Route | What it does |
 |---|---|
-| `GET /` | Lists the routes (no token needed). |
-| `GET /status` | Wi-Fi IP, printer link state, last error. |
-| `POST /connect` | Scan for the printer and connect now. |
-| `POST /print?rows=H&density=3&label=1` | Print one label. Body: `H × 48` bytes, 1 bit per pixel, MSB leftmost, `1` = black. |
+| `GET /api/info` | Name, version, setup state (no key). |
+| `GET /api/status` | Printer link, queue, saved offset, darkness. |
+| `POST /api/print` | `{"labels": [...], "offset_px"?, "density"?, "wait"?}`. Waits until printed (200) unless `"wait": false` (202 with a job id). |
+| `POST /api/preview` | Same body; returns a PNG with the paper and label outlines. |
+| `POST /api/test-row` | Prints the calibration row. |
+| `GET/PUT /api/offset` | Read or save the offset: `{"offset_px": 20}`, `{"offset_mm": 2.5}` or `{"nudge_px": -4}`. |
+| `GET /api/jobs/{id}` | State of a recent job: `queued`, `printing`, `done` or `failed`. |
+| `POST /api/connect` | Connect to the printer now. |
+| `GET/POST /api/settings` | Name, darkness, key (`new_token: true` makes one), Wi-Fi (`ssid`, `password`; restarts). |
+| `GET /api/wifi/scan` | Nearby networks. |
+| `POST /api/ota` | Firmware `.bin` as the body; restarts. |
+| `POST /api/reboot` | Restart. |
 
-`density` is 1–5 (default 3). `label` is 1–6 (default 1, labels with gaps). Maximum height is 1500 rows.
+Errors come back as `{"ok": false, "error": "label 2 is empty"}` with status 400 (bad request), 401 (key), or 503 (printer not reachable). Jobs print one at a time; others wait in a queue of 8.
 
-Only one job runs at a time. A second request gets `409 Conflict` while the first is printing.
+Older routes still work for raw bitmaps: `GET /status`, `POST /connect`, and `POST /print?rows=H&density=3&label=1` with an `H × 48`-byte body (1 bit per pixel, MSB leftmost, 1 = black). Raw bitmaps print as sent, without the offset.
 
-## Host tool
+### From an ERP or order system
+
+Send one HTTP request per print, with the texts in fours. For example, to print six $4.90 labels, send eight labels (two full rows) or round down to four; the bridge will not pad a row for you. Use `"wait": false` if the caller should not wait for the printer, and check `/api/jobs/{id}` later.
+
+## Command-line tool
 
 ```bash
 pip install -r tools/requirements.txt
-export NIIM_BRIDGE_TOKEN='your-token'
-export NIIM_BRIDGE_URL='http://niimbot-bridge.local'   # or the board's IP address
+export NIIM_BRIDGE_URL='http://niimbot-bridge.local' NIIM_BRIDGE_TOKEN='KEY'
 
+python3 tools/print_label.py --labels '$2.00' '$2.00' '$3.50' '$3.50'
+python3 tools/print_label.py --labels '$2.00' '$2.00' '$3.50' '$3.50' --preview row.png
+python3 tools/print_label.py --test-row
+python3 tools/print_label.py --offset            # show
+python3 tools/print_label.py --offset 24         # save
+python3 tools/print_label.py --nudge -4          # move 0.5 mm
 python3 tools/print_label.py --status
-python3 tools/print_label.py label.png                 # resized to 384 px, dithered
-python3 tools/print_label.py --text "Hello\nKia ora" --size 48
-python3 tools/print_label.py label.png --preview preview.png   # check the 1-bit result without printing
 ```
 
-### Price labels
+The image, `--text` and older `--price` modes still render a bitmap on your computer and send it to `/print`.
 
-The tool has a price mode for the 43 mm roll used with the B1:
+## Development
 
 ```bash
-python3 tools/print_label.py --price '$2.00' --tall 4                 # four tall 10 x 20 mm labels in one row
-python3 tools/print_label.py --price '$2.00' --tall 4 --preview p.png  # preview only, nothing printed
-python3 tools/print_label.py --price '$2.00' --tall 4 --text-shift 0    # move the price across each label, px
+# Layout and preview test on a computer
+c++ -std=c++17 -I firmware/niimbot_bridge tests/host/layout_test.cpp \
+    firmware/niimbot_bridge/layout.cpp firmware/niimbot_bridge/png.cpp -o /tmp/layout_test && /tmp/layout_test /tmp
+
+python3 tools/embed_web.py                       # after editing web/index.html or web/openapi.json
+python3 tools/make_font.py LiberationSans-Regular.ttf   # rebuild the glyph bitmaps
 ```
 
-- `--tall 4` puts four labels side by side. Each label is 10 × 20 mm (80 × 160 px). The four together are 40 mm wide and centred on the 43 mm paper (32 px each side of the 384 px head).
-- The price is turned 90° so it reads along the 20 mm length. It is regular weight (Arial), at 55% of the label size, with a border.
-- `--text-shift` moves the price across each label. The default is `+20` px (about 2.5 mm), which centred it on the test prints. Use `-20` or `0` if your roll sits differently.
-- `--price` without `--tall` uses the older layout: `--cells 1|2|4` and `--vertical`, with `--name` for a product name and `--height` for the label length.
-
-[docs/label-preview.html](docs/label-preview.html) is a real-size HTML sketch of the four-label row, for checking the layout in a browser before printing.
+| File | Role |
+|---|---|
+| `firmware/niimbot_bridge/net.*` | Wi-Fi, setup hotspot, BOOT reset, mDNS |
+| `firmware/niimbot_bridge/server.*` | HTTP server and API |
+| `firmware/niimbot_bridge/printer.*` | BLE link to the B1 and the print queue |
+| `firmware/niimbot_bridge/layout.*` | Label text to bitmap: fitting, wrapping, offset, test row |
+| `firmware/niimbot_bridge/png.*` | Preview images |
+| `firmware/niimbot_bridge/settings.*` | Settings saved in flash |
+| `firmware/niimbot_bridge/niim_protocol.*` | B1 packets |
+| `web/` | Web page and OpenAPI source (embedded into `web_ui.h`) |
 
 ## Limits
 
-- Wi-Fi only, no internet access needed. Keep the board on your own network.
-- The B1 is 384 px wide. Images are resized to fit that width.
-- The token is sent in plain HTTP. Use it only on a network you trust.
+- Wi-Fi only, no internet needed. Keep the bridge on your own network.
+- Plain HTTP: the access key crosses the network unencrypted. Use it only on a network you trust.
+- The setup hotspot is open. Before Wi-Fi is first saved, anyone who joins it can set it up.
+- One label size (10 × 20 mm, 4 across a 43 mm roll). Other rolls need changes in `layout.h`.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE). Made by [3DGo](https://3dgo.co.nz) in Auckland, New Zealand.
+MIT. See [LICENSE](LICENSE). The label font is Liberation Sans under the SIL Open Font License 1.1, see [fonts/NOTICE.md](fonts/NOTICE.md). Made by [3DGo](https://3dgo.co.nz) in Auckland, New Zealand.
