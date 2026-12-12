@@ -12,7 +12,7 @@ The printer accepts only one Bluetooth client at a time. The bridge is that clie
 
 - Protocol framing and bitmap packets: unit-checked on the host (`firmware/niimbot_bridge/niim_protocol.cpp`).
 - Firmware: compiles for ESP32-S3 with the Arduino ESP32 core 3.3.12.
-- Printing on a real B1: not yet tested. Treat the first run as a test.
+- Printing on a real B1: working. Text and price labels were printed on a 43 mm roll, and the label offset was tuned from test prints.
 
 Protocol reference: [NiimBlueLib](https://github.com/MultiMote/niimbluelib) (MIT).
 
@@ -62,6 +62,23 @@ python3 tools/print_label.py label.png                 # resized to 384 px, dith
 python3 tools/print_label.py --text "Hello\nKia ora" --size 48
 python3 tools/print_label.py label.png --preview preview.png   # check the 1-bit result without printing
 ```
+
+### Price labels
+
+The tool has a price mode for the 43 mm roll used with the B1:
+
+```bash
+python3 tools/print_label.py --price '$2.00' --tall 4                 # four tall 10 x 20 mm labels in one row
+python3 tools/print_label.py --price '$2.00' --tall 4 --preview p.png  # preview only, nothing printed
+python3 tools/print_label.py --price '$2.00' --tall 4 --text-shift 0    # move the price across each label, px
+```
+
+- `--tall 4` puts four labels side by side. Each label is 10 × 20 mm (80 × 160 px). The four together are 40 mm wide and centred on the 43 mm paper (32 px each side of the 384 px head).
+- The price is turned 90° so it reads along the 20 mm length. It is regular weight (Arial), at 55% of the label size, with a border.
+- `--text-shift` moves the price across each label. The default is `+20` px (about 2.5 mm), which centred it on the test prints. Use `-20` or `0` if your roll sits differently.
+- `--price` without `--tall` uses the older layout: `--cells 1|2|4` and `--vertical`, with `--name` for a product name and `--height` for the label length.
+
+[docs/label-preview.html](docs/label-preview.html) is a real-size HTML sketch of the four-label row, for checking the layout in a browser before printing.
 
 ## Limits
 

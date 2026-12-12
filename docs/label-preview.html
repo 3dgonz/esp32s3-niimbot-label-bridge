@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>标签打印预览 $2.00 × 4</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; background: #eee; margin: 0; padding: 24px; color: #222; }
+  h1 { font-size: 18px; margin: 0 0 6px; }
+  p.note { font-size: 13px; color: #555; margin: 0 0 18px; line-height: 1.6; }
+  .stage { display: flex; gap: 40px; align-items: flex-start; flex-wrap: wrap; }
+  /* Real size: 1 mm = 1 CSS mm. The paper is 43 mm wide and the row of labels is 40 mm, centred (1.5 mm each side). */
+  .paper { width: 43mm; height: 20mm; background: #fff; border: 1px dashed #999; box-sizing: border-box; padding: 0 1.5mm; display: flex; gap: 0; }
+  .label {
+    width: 10mm; height: 20mm; flex: 0 0 10mm;
+    box-sizing: border-box; border: 0.2mm dotted #bbb;  /* outline only for this preview, not printed */
+    position: relative; overflow: hidden;
+  }
+  .price {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%) rotate(-90deg);  /* reads bottom to top along the 20 mm length */
+    font-family: Arial, Helvetica, sans-serif; font-weight: 400; color: #000;
+    font-size: 3.8mm; line-height: 1; white-space: nowrap;
+  }
+  .spec { font-size: 13px; line-height: 1.8; background: #fff; padding: 14px 18px; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .spec table { border-collapse: collapse; }
+  .spec td { padding: 2px 10px 2px 0; vertical-align: top; }
+  .spec td:first-child { color: #666; white-space: nowrap; }
+  .zoom { margin-top: 28px; }
+</style>
+</head>
+<body>
+<h1>标签打印预览：$2.00 × 4（真实尺寸）</h1>
+<p class="note">
+  纸宽 43 mm。4 张标签并排，每张 10 × 20 mm（宽 × 高），合起来 40 mm，居中。<br>
+  灰色虚线只是标出每张标签的边界，不会打印出来。页面可以按 Cmd + 滚轮放大。
+</p>
+<div class="stage">
+  <div>
+    <div class="paper">
+      <div class="label"><div class="price">$2.00</div></div>
+      <div class="label"><div class="price">$2.00</div></div>
+      <div class="label"><div class="price">$2.00</div></div>
+      <div class="label"><div class="price">$2.00</div></div>
+    </div>
+  </div>
+  <div class="spec">
+    <table>
+      <tr><td>纸宽</td><td>43 mm（打印头 48 mm，居中）</td></tr>
+      <tr><td>每张标签</td><td>10 × 20 mm（宽 × 高）</td></tr>
+      <tr><td>排列</td><td>4 张并排，共 40 mm 宽，左右各留 1.5 mm</td></tr>
+      <tr><td>位图</td><td>384 × 160 像素，4 张各 80 × 160 像素，居中放在 384 像素行中</td></tr>
+      <tr><td>价格</td><td>$2.00，普通体（非粗体），约 10 mm 长，沿 20 mm 方向竖排</td></tr>
+      <tr><td>打印方式</td><td>一次任务，一行 160 像素（20 mm 走纸）</td></tr>
+    </table>
+  </div>
+</div>
+</body>
+</html>
