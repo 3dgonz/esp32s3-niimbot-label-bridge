@@ -116,13 +116,20 @@ def render_price(price: str, name: str | None, length: int, font_path: str | Non
 PX_PER_MM = 8  # 203 dpi
 
 
-def render_one_label(price: str, name: str | None) -> Image.Image:
-    """One 40 x 20 mm label on the 384 px head: centred, 32 px each side, 160 rows, upright text."""
-    label_w = 40 * PX_PER_MM          # 320 px
-    label_h = 20 * PX_PER_MM          # 160 rows
-    left = (WIDTH_PX - label_w) // 2  # 32 px each side
+def render_tall_row(price: str, name: str | None, count: int = 4) -> Image.Image:
+    """`count` tall labels side by side on one row: each 10 x 20 mm, the group centred on the 43 mm paper.
+
+    Each label is 80 px wide and 160 rows long (20 mm along the feed). The price text is turned
+    90 degrees so it reads along the 20 mm length.
+    """
+    label_w = 10 * PX_PER_MM          # 80 px across the head
+    label_h = 20 * PX_PER_MM          # 160 rows along the feed
+    group_w = count * label_w         # 320 px = 40 mm
+    left = (WIDTH_PX - group_w) // 2  # 32 px each side
     img = Image.new("L", (WIDTH_PX, label_h), 255)
-    img.paste(render_cell(price, name, label_w, label_h, DEFAULT_BOLD_FONT), (left, 0))
+    for i in range(count):
+        cell = render_cell(price, name, label_h, label_w, DEFAULT_BOLD_FONT).rotate(90, expand=True)
+        img.paste(cell, (left + i * label_w, 0))
     return img
 
 
@@ -162,7 +169,7 @@ def main() -> None:
     p.add_argument("--height", type=int, help="label length along the paper in px (default 120 horizontal, 160 vertical; 8 px = 1 mm)")
     p.add_argument("--cells", type=int, default=1, help="split the 48 mm row into N labels, each with the same price (1, 2 or 4)")
     p.add_argument("--vertical", action="store_true", help="turn each label's text 90 degrees (tall labels side by side)")
-    p.add_argument("--stack", type=int, help="N labels stacked along the paper: 40x20 mm, 25 mm pitch, upright text")
+    p.add_argument("--tall", type=int, help="N tall labels side by side (10 x 20 mm each, text turned to read along 20 mm); 4 fits 40 mm")
     p.add_argument("--size", type=int, default=40, help="text font size in px (default 40)")
     p.add_argument("--font", help="path to a .ttf font for --text")
     p.add_argument("--threshold", type=int, help="black/white threshold 0-255 instead of dithering")
@@ -185,20 +192,10 @@ def main() -> None:
         print(json.dumps(request(args.bridge, args.token, "POST", "/connect"), indent=2))
         return
 
-    if args.price is not None and args.stack:
-        # One job per label: the printer stops at its own label gap between jobs.
-        label = render_one_label(args.price, args.name)
-        rows, packed = to_bits(label, args.threshold)
-        if args.preview:
-            bw = Image.frombytes("1", (WIDTH_PX, rows), bytes(b ^ 0xFF for b in packed))
-            bw.save(args.preview)
-            print(f"preview saved: {args.preview} ({WIDTH_PX}x{rows})")
-            return
-        for n in range(args.stack):
-            query = f"/print?rows={rows}&density={args.density}&label={args.label}"
-            print(f"label {n + 1}/{args.stack}:", json.dumps(request(args.bridge, args.token, "POST", query, packed)))
-        return
-    if args.price is not None:
+    if args.price is not None and args.tall:
+        # One row of 4 tall 10 x 20 mm labels: one job, the printer stops at its own label gap.
+        img = render_tall_row(args.price, args.name, args.tall)
+    elif args.price is not None:
         if args.cells not in (1, 2, 4):
             p.error("--cells must be 1, 2 or 4")
         length = args.height or (160 if args.vertical else 120)
