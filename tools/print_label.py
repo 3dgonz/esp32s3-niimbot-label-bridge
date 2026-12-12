@@ -70,21 +70,29 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_
     return font, right - left, bottom - top
 
 
-def render_price(price: str, name: str | None, height: int, font_path: str | None) -> Image.Image:
-    """Price label: optional product name on top, big centred price below."""
+def render_price(price: str, name: str | None, height: int, font_path: str | None, cells: int = 1) -> Image.Image:
+    """Price label. `cells` splits the 384 px row into equal labels, each with the same price.
+
+    Each cell: optional product name on top, big centred price below.
+    """
     img = Image.new("L", (WIDTH_PX, height), 255)
     draw = ImageDraw.Draw(img)
-    margin = 8
-    top_used = margin
+    cell_w = WIDTH_PX // cells
+    margin = 4 if cells > 1 else 8
 
-    if name:
-        name_font, nw, nh = fit_font(draw, name, WIDTH_PX - 2 * margin, int(height * 0.25), font_path)
-        draw.text(((WIDTH_PX - nw) // 2, top_used), name, fill=0, font=name_font)
-        top_used += nh + margin
+    for c in range(cells):
+        x0 = c * cell_w
+        inner_w = cell_w - 2 * margin
+        top_used = margin
 
-    avail_h = height - top_used - margin
-    price_font, pw, ph = fit_font(draw, price, WIDTH_PX - 2 * margin, avail_h, font_path or DEFAULT_BOLD_FONT)
-    draw.text(((WIDTH_PX - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
+        if name:
+            name_font, nw, nh = fit_font(draw, name, inner_w, int(height * 0.25), font_path)
+            draw.text((x0 + (cell_w - nw) // 2, top_used), name, fill=0, font=name_font)
+            top_used += nh + margin
+
+        avail_h = height - top_used - margin
+        price_font, pw, ph = fit_font(draw, price, inner_w, avail_h, font_path or DEFAULT_BOLD_FONT)
+        draw.text((x0 + (cell_w - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
     return img
 
 
@@ -122,6 +130,7 @@ def main() -> None:
     p.add_argument("--price", help="price label, for example $2.00 (big and centred)")
     p.add_argument("--name", help="optional product name above the price (with --price)")
     p.add_argument("--height", type=int, default=120, help="price label height in px (120 = 15 mm at 203 dpi)")
+    p.add_argument("--cells", type=int, default=1, help="split the 48 mm row into N labels, each with the same price (1, 2 or 4)")
     p.add_argument("--size", type=int, default=40, help="text font size in px (default 40)")
     p.add_argument("--font", help="path to a .ttf font for --text")
     p.add_argument("--threshold", type=int, help="black/white threshold 0-255 instead of dithering")
@@ -145,7 +154,9 @@ def main() -> None:
         return
 
     if args.price is not None:
-        img = render_price(args.price, args.name, args.height, args.font)
+        if args.cells not in (1, 2, 4):
+            p.error("--cells must be 1, 2 or 4")
+        img = render_price(args.price, args.name, args.height, args.font, args.cells)
     elif args.text is not None:
         img = render_text(args.text.replace("\\n", "\n"), args.size, args.font)
     elif args.image:
