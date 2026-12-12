@@ -73,7 +73,7 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_
 PRICE_FILL = 0.72  # price uses this share of the label, so it keeps a clear border
 REGULAR_FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"  # regular weight, not bold
 TALL_PRICE_FILL = 0.55  # smaller price for the 10 x 20 mm tall labels
-TALL_TEXT_SHIFT = -20   # px (about 2.5 mm) to move the price inside each tall label; set from the test prints
+TALL_TEXT_SHIFT = 20    # px (about 2.5 mm) to move the price inside each tall label; set from the test prints
 
 
 def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | None,
