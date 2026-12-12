@@ -34,10 +34,15 @@ enum Cmd : uint8_t {
   CMD_BITMAP_ROW = 0x85,
   CMD_CONNECT = 0xC1,
   CMD_PRINT_STATUS = 0xA3,
+  CMD_PRINTER_INFO = 0x40,  // data: info key; reply is 0x40 + key
+  CMD_HEARTBEAT = 0xDC,
+  CMD_RFID_INFO = 0x1A,
   // Responses (printer -> client).
   RSP_CONNECT = 0xC2,
   RSP_PRINT_STATUS = 0xB3,
   RSP_PAGE_END = 0xE4,
+  RSP_HEARTBEAT_ADV1 = 0xDD,
+  RSP_RFID_INFO = 0x1B,
 };
 
 struct Packet {

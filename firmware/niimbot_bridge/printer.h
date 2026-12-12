@@ -14,7 +14,7 @@ enum class JobState { Queued, Printing, Done, Failed };
 
 struct Job {
   uint32_t id = 0;
-  String kind;                  // "labels", "test", "bitmap" or "connect"
+  String kind;                  // "labels", "test", "bitmap", "connect" or "status"
   std::vector<uint8_t> bits;    // pages * rowsPerPage lines of 48 bytes
   uint16_t pages = 0;
   uint16_t rowsPerPage = 0;
@@ -41,6 +41,33 @@ JobPtr find(uint32_t id);
 
 // Blocks the caller (not the printer) until the job finishes or timeoutMs passes.
 bool waitFor(const JobPtr& job, uint32_t timeoutMs);
+
+// What the printer last reported about itself. -1 or an empty string means "not reported".
+struct Info {
+  uint32_t checkedAt = 0;       // millis() of the last successful read, 0 = never
+  String name;                  // Bluetooth name, e.g. B1-G000000000
+  String model;                 // from the model id, e.g. "B1"
+  int modelId = -1;
+  String serial;
+  String firmware;
+  String hardware;
+  int batteryPercent = -1;      // the B1 reports 4 steps: 25, 50, 75, 100
+  int lidClosed = -1;           // 1 closed, 0 open
+  int paperLoaded = -1;         // 1 yes, 0 no
+  int autoShutdown = -1;        // printer setting 1-4 (about 15/30/45/60 min)
+  bool rollTag = false;         // the roll's RFID tag was read
+  String rollBarcode;
+  String rollSerial;
+  int rollTotal = -1;           // labels on the roll, as the tag says
+  int rollUsed = -1;
+  int rollType = -1;            // NIIMBOT label type (1 = with gaps)
+};
+
+// A copy of the last reported info (thread-safe).
+Info info();
+
+// True while a job is printing or waiting.
+bool busy();
 
 bool connected();
 String lastError();

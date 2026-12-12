@@ -23,6 +23,7 @@ const uint16_t HTTP_PORT = 80;
 const size_t MAX_BODY = 128 * 1024;
 const int MAX_CONNECTIONS = 4;
 const uint32_t PRINT_WAIT_MS = 180000;
+const int BATTERY_LOW_PERCENT = 25;  // the B1 reports 25 / 50 / 75 / 100
 
 WiFiServer http(HTTP_PORT);
 SemaphoreHandle_t gSlots;
@@ -295,6 +296,12 @@ void statusInto(JsonDocument& d) {
   d["setup_hotspot"] = net::apActive() ? net::apName() : String("");
   d["printer_connected"] = printer::connected();
   d["printer"] = printer::printerName();
+  {
+    printer::Info in = printer::info();
+    if (in.batteryPercent >= 0) d["printer_battery_percent"] = in.batteryPercent;
+    else d["printer_battery_percent"] = nullptr;
+    d["printer_battery_low"] = in.batteryPercent >= 0 && in.batteryPercent <= BATTERY_LOW_PERCENT;
+  }
   d["last_error"] = printer::lastError();
   d["queued"] = printer::queued();
   d["offset_px"] = s.offsetPx;
@@ -307,6 +314,50 @@ void statusInto(JsonDocument& d) {
   d["max_labels_per_job"] = label::MAX_ROWS_PER_JOB * label::PER_ROW;
   d["uptime_s"] = millis() / 1000;
   d["free_heap"] = ESP.getFreeHeap();
+}
+
+// What the printer last told us, plus plain-language warnings an agent or ERP can pass on.
+void printerInto(JsonDocument& d, bool fresh) {
+  printer::Info in = printer::info();
+  d["ok"] = true;
+  d["connected"] = printer::connected();
+  d["busy"] = printer::busy();
+  d["fresh"] = fresh;
+  if (in.checkedAt) d["checked_s_ago"] = (millis() - in.checkedAt) / 1000;
+  else d["checked_s_ago"] = nullptr;
+  auto str = [&](const char* k, const String& v) { if (v.length()) d[k] = v; else d[k] = nullptr; };
+  auto num = [&](const char* k, int v) { if (v >= 0) d[k] = v; else d[k] = nullptr; };
+  auto flag = [&](const char* k, int v) { if (v >= 0) d[k] = v == 1; else d[k] = nullptr; };
+  str("name", in.name);
+  str("model", in.model);
+  num("model_id", in.modelId);
+  str("serial", in.serial);
+  str("firmware", in.firmware);
+  str("hardware", in.hardware);
+  num("battery_percent", in.batteryPercent);
+  if (in.batteryPercent >= 0) d["battery_low"] = in.batteryPercent <= BATTERY_LOW_PERCENT;
+  else d["battery_low"] = nullptr;
+  flag("lid_closed", in.lidClosed);
+  flag("paper_loaded", in.paperLoaded);
+  num("auto_shutdown_setting", in.autoShutdown);
+  JsonObject roll = d["roll"].to<JsonObject>();
+  roll["tag_read"] = in.rollTag;
+  if (in.rollTag) {
+    roll["barcode"] = in.rollBarcode;
+    roll["serial"] = in.rollSerial;
+    roll["total"] = in.rollTotal;
+    roll["used"] = in.rollUsed;
+    roll["remaining"] = in.rollTotal >= in.rollUsed ? in.rollTotal - in.rollUsed : 0;
+    roll["type"] = in.rollType;
+  }
+  JsonArray w = d["warnings"].to<JsonArray>();
+  if (in.batteryPercent >= 0 && in.batteryPercent <= BATTERY_LOW_PERCENT)
+    w.add("battery low (" + String(in.batteryPercent) + "%): charge the printer");
+  if (in.lidClosed == 0) w.add("printer lid is open");
+  if (in.paperLoaded == 0) w.add("no label roll in the printer");
+  if (!in.checkedAt) w.add("no status yet: print something or ask with ?connect=true");
+  else if (!fresh && !printer::connected()) w.add("printer is asleep or off: these values are from the last time it was connected");
+  d["last_error"] = printer::lastError();
 }
 
 // ---------- routes ----------
@@ -393,6 +444,25 @@ void handle(WiFiClient& c, Request& r) {
   if (r.method == "GET" && (r.path == "/api/status" || r.path == "/status")) {
     JsonDocument d;
     statusInto(d);
+    sendJson(c, 200, d);
+    return;
+  }
+  if (r.method == "GET" && r.path == "/api/printer") {
+    // Reads live values when the printer is already connected and idle. It only scans and
+    // connects when asked (?connect=true), so a status poll never wakes or holds the printer.
+    String cp = queryParam(r.query, "connect");
+    const bool wantConnect = cp == "1" || cp == "true" || cp == "yes";
+    bool fresh = false;
+    if (!printer::busy() && (printer::connected() || wantConnect)) {
+      auto job = std::make_shared<printer::Job>();
+      job->kind = "status";
+      if (printer::submit(job) != 0) {
+        printer::waitFor(job, wantConnect ? 20000 : 8000);
+        fresh = job->state == printer::JobState::Done;
+      }
+    }
+    JsonDocument d;
+    printerInto(d, fresh);
     sendJson(c, 200, d);
     return;
   }

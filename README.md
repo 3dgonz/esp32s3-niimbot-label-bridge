@@ -84,7 +84,8 @@ Rules for `labels`:
 | Route | What it does |
 |---|---|
 | `GET /api/info` | Name, version, setup state (no key). |
-| `GET /api/status` | Printer link, queue, saved offset, darkness. |
+| `GET /api/status` | Printer link, battery, queue, saved offset, darkness. |
+| `GET /api/printer` | Battery, lid, paper, label roll left, model, serial, firmware, plus `warnings`. Add `?connect=true` to wake the link first. |
 | `POST /api/print` | `{"labels": [...], "offset_px"?, "density"?, "wait"?}`. Waits until printed (200) unless `"wait": false` (202 with a job id). |
 | `POST /api/preview` | Same body; returns a PNG with the paper and label outlines. |
 | `POST /api/test-row` | Prints the calibration row. |
@@ -99,6 +100,22 @@ Rules for `labels`:
 Errors come back as `{"ok": false, "error": "label 2 is empty"}` with status 400 (bad request), 401 (key), or 503 (printer not reachable). Jobs print one at a time; others wait in a queue of 8.
 
 Older routes still work for raw bitmaps: `GET /status`, `POST /connect`, and `POST /print?rows=H&density=3&label=1` with an `H × 48`-byte body (1 bit per pixel, MSB leftmost, 1 = black). Raw bitmaps print as sent, without the offset.
+
+### Printer status and charge reminders
+
+`GET /api/printer` returns what the printer last reported:
+
+```json
+{"connected": true, "fresh": true, "checked_s_ago": 0, "model": "B1", "serial": "G62…", "firmware": "5.14",
+ "battery_percent": 75, "battery_low": false, "lid_closed": true, "paper_loaded": true,
+ "roll": {"tag_read": true, "total": 360, "used": 21, "remaining": 339}, "warnings": []}
+```
+
+- When the printer is connected and idle, the values are read live. When it is asleep or off, you get the last values and `checked_s_ago`; the bridge does not wake it. `?connect=true` scans and connects first (the printer must be on).
+- The values are also refreshed after every print, and `/api/status` carries `printer_battery_percent` and `printer_battery_low`.
+- The B1 reports battery in four steps: 25, 50, 75 and 100. `battery_low` is true at 25% or less, and `warnings` then says `battery low (25%): charge the printer`. A reminder can simply check `battery_low` or show `warnings`.
+- `roll` comes from the RFID tag on NIIMBOT rolls; `total` and `used` are the tag's own counts.
+- `null` means the printer has not reported that value yet.
 
 ### From an ERP or order system
 
@@ -117,6 +134,8 @@ python3 tools/print_label.py --offset            # show
 python3 tools/print_label.py --offset 24         # save
 python3 tools/print_label.py --nudge -4          # move 0.5 mm
 python3 tools/print_label.py --status
+python3 tools/print_label.py --printer           # battery, lid, paper, roll
+python3 tools/print_label.py --printer --connect # wake the link first
 ```
 
 The image, `--text` and older `--price` modes still render a bitmap on your computer and send it to `/print`.

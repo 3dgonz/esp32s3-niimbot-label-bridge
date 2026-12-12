@@ -32,6 +32,8 @@ std::deque<JobPtr> gJobs;           // recent jobs, newest last
 QueueHandle_t gQueue;               // job ids waiting to print
 uint32_t gNextId = 1;
 String gLastError;
+volatile bool gBusy = false;
+Info gInfo;                         // guarded by gStateMutex
 
 void setError(const String& msg) {
   xSemaphoreTake(gStateMutex, portMAX_DELAY);
@@ -202,6 +204,104 @@ bool sendRows(const uint8_t* bits, uint16_t rows) {
   return true;
 }
 
+// ---------- status ----------
+// Asks for one PrinterInfo key (0x40); the reply comes back as 0x40 + key.
+bool getInfo(uint8_t key, niim::Packet& out) {
+  if (!sendCmd(niim::CMD_PRINTER_INFO, {key})) return false;
+  return waitPacket(niim::CMD_PRINTER_INFO + key, out, 1000);
+}
+
+String version2(const std::vector<uint8_t>& d) {
+  if (d.size() != 2) return String("");
+  char b[12];
+  snprintf(b, sizeof b, "%u.%02u", d[0], d[1]);
+  return String(b);
+}
+
+String modelName(int id) {
+  switch (id) {
+    case 4096: return "B1";
+    case 256: return "B21";
+    case 1024: return "B3S";
+    case 2304: return "D11";
+    case 2560: return "D110";
+    default: return String("");
+  }
+}
+
+// Reads battery, lid, paper, roll and identity. Needs a live link. Fields the printer does not
+// answer keep their previous value, so one dropped reply does not blank the status.
+bool readInfo() {
+  if (!gConnected) return false;
+  Info in = info();
+  bool any = false;
+  niim::Packet p;
+
+  // Heartbeat: on the B1 it is 13 bytes, lid / battery / paper at the end.
+  if (sendCmd(niim::CMD_HEARTBEAT, {1}) && waitPacket(niim::RSP_HEARTBEAT_ADV1, p, 1000)) {
+    const auto& d = p.data;
+    int base = d.size() == 13 ? 9 : d.size() == 19 ? 15 : d.size() == 10 ? 8 : -1;
+    if (base >= 0) {
+      in.lidClosed = d[base] == 0 ? 1 : 0;
+      int b = d[base + 1];
+      in.batteryPercent = b <= 4 ? b * 25 : b;
+      if (d.size() >= (size_t)base + 3) in.paperLoaded = d[base + 2] == 0 ? 1 : 0;
+      any = true;
+    }
+  }
+  if (in.batteryPercent < 0 && getInfo(10, p) && p.data.size() == 1) {
+    in.batteryPercent = p.data[0] <= 4 ? p.data[0] * 25 : p.data[0];
+    any = true;
+  }
+  if (in.modelId < 0 && getInfo(8, p)) {
+    if (p.data.size() == 1) in.modelId = p.data[0] << 8;
+    else if (p.data.size() == 2) in.modelId = (p.data[0] << 8) | p.data[1];
+    in.model = modelName(in.modelId);
+    any = true;
+  }
+  if (!in.serial.length() && getInfo(11, p)) {
+    const auto& d = p.data;
+    if (d.size() >= 8) in.serial = String(reinterpret_cast<const char*>(d.data()), d.size());
+    else if (d.size() >= 4) {
+      char b[9];
+      snprintf(b, sizeof b, "%02X%02X%02X%02X", d[0], d[1], d[2], d[3]);
+      in.serial = b;
+    }
+  }
+  if (!in.firmware.length() && getInfo(9, p)) in.firmware = version2(p.data);
+  if (!in.hardware.length() && getInfo(12, p)) in.hardware = version2(p.data);
+  if (getInfo(7, p) && p.data.size() == 1) in.autoShutdown = p.data[0];
+
+  // Label roll RFID tag: uuid[8], barcode, serial (length-prefixed), total u16, used u16, type u8.
+  if (sendCmd(niim::CMD_RFID_INFO, {1}) && waitPacket(niim::RSP_RFID_INFO, p, 1500)) {
+    const auto& d = p.data;
+    in.rollTag = false;
+    size_t i = 8;
+    auto vstr = [&](String& out) {
+      if (i >= d.size()) return false;
+      size_t n = d[i++];
+      if (i + n > d.size()) return false;
+      out = String(reinterpret_cast<const char*>(d.data() + i), n);
+      i += n;
+      return true;
+    };
+    if (d.size() > 1 && vstr(in.rollBarcode) && vstr(in.rollSerial) && i + 5 <= d.size()) {
+      in.rollTotal = (d[i] << 8) | d[i + 1];
+      in.rollUsed = (d[i + 2] << 8) | d[i + 3];
+      in.rollType = d[i + 4];
+      in.rollTag = true;
+    }
+    any = true;
+  }
+
+  in.name = gName;
+  if (any) in.checkedAt = millis();
+  xSemaphoreTake(gStateMutex, portMAX_DELAY);
+  gInfo = in;
+  xSemaphoreGive(gStateMutex);
+  return any;
+}
+
 // Prints `job.pages` pages in one print job. Each page is one row of labels; the printer feeds to
 // the next label gap after each page (label type 1).
 bool printJob(Job& job) {
@@ -271,12 +371,16 @@ void worker(void*) {
     JobPtr job = find(id);
     if (!job) continue;
     job->state = JobState::Printing;
+    gBusy = true;
     bool ok;
-    if (job->kind == "connect") {
-      ok = connectPrinter();
+    if (job->kind == "connect" || job->kind == "status") {
+      ok = connectPrinter() && readInfo();
+      if (!ok && gConnected) setError("printer did not answer the status request");
     } else {
       ok = printJob(*job);
+      if (ok) readInfo();  // the link is up anyway: refresh battery and roll after printing
     }
+    gBusy = false;
     if (!ok) job->error = lastError();
     job->finishedAt = millis();
     job->state = ok ? JobState::Done : JobState::Failed;
@@ -333,6 +437,15 @@ bool waitFor(const JobPtr& job, uint32_t timeoutMs) {
 }
 
 bool connected() { return gConnected; }
+
+bool busy() { return gBusy || queued() > 0; }
+
+Info info() {
+  xSemaphoreTake(gStateMutex, portMAX_DELAY);
+  Info i = gInfo;
+  xSemaphoreGive(gStateMutex);
+  return i;
+}
 
 String lastError() {
   xSemaphoreTake(gStateMutex, portMAX_DELAY);

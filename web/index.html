@@ -32,6 +32,10 @@ input.err{border-color:var(--bad);background:var(--badbg)}
 .nudge{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;margin-top:8px}
 .nudge button{padding:8px 4px}
 .msg{font-size:13px;margin-top:8px;padding:8px 10px;border-radius:8px}
+.prn{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;margin:8px 0}
+.prn dt{color:var(--muted)}.prn dd{margin:0}
+.batt{display:inline-block;width:46px;height:14px;border:2px solid currentColor;border-radius:3px;vertical-align:-2px;margin-right:6px;position:relative}
+.batt i{position:absolute;left:1px;top:1px;bottom:1px;background:var(--ok);border-radius:1px}.batt.low i{background:var(--bad)}
 .msg.ok{background:var(--okbg);color:var(--ok)}.msg.bad{background:var(--badbg);color:var(--bad)}.msg.info{background:var(--warnbg);color:var(--warn)}
 #preview{width:100%;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;background:#fff;display:block}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
@@ -74,6 +78,12 @@ pre{background:var(--bg);padding:10px;border-radius:8px;overflow-x:auto;white-sp
 </section>
 
 <div id="app" class="hidden">
+<section class="card">
+  <h2 data-t="printerTitle"></h2>
+  <dl class="prn" id="prnInfo"></dl>
+  <div id="prnMsg"></div>
+  <button class="small" id="prnCheck" data-t="checkPrinter"></button>
+</section>
 <section class="card">
   <div class="offset">
     <div>
@@ -161,6 +171,13 @@ const T = {
     confirmNewKey: "Make a new key? Clients using the old key will stop working.", pickNetwork: "Pick a network…",
     confirmReboot: "Restart the bridge?", confirmClear: "Clear all labels?", noneFound: "No networks found",
     keyShown: (t) => `Saved. Your access key is ${t}`,
+    printerTitle: "Printer", checkPrinter: "Check printer now", battery: "Battery", lid: "Lid", paper: "Label roll",
+    model: "Model", lastCheck: "Last checked", closed: "closed", open: "open", loaded: "loaded", noPaper: "none",
+    left_: (n, t) => `${n} of ${t} left`, agoS: (s) => s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`,
+    never: "not yet", checking: "Connecting to the printer…", lowBatt: (b) => `Battery low (${b}%): charge the printer`,
+    lidOpen: "The printer lid is open", noRoll: "No label roll in the printer",
+    asleep: "Printer is asleep or off: these values are from the last time it was connected.",
+    noStatus: "No status yet. Press the button (the printer must be on) or print something.",
   },
   zh: {
     tokenTitle: "输入访问密钥", tokenHelp: "在已经登录的设备的“设置”里可以看到；或者长按 BOOT 键 5 秒，重设 Wi-Fi 并生成新密钥。",
@@ -181,13 +198,20 @@ const T = {
     confirmNewKey: "确定换新密钥？用旧密钥的客户端会失效。", pickNetwork: "选择网络…",
     confirmReboot: "确定重启桥接器？", confirmClear: "确定清空所有标签？", noneFound: "没有找到网络",
     keyShown: (t) => `已保存。访问密钥是 ${t}`,
+    printerTitle: "打印机", checkPrinter: "现在检查打印机", battery: "电量", lid: "上盖", paper: "标签纸",
+    model: "型号", lastCheck: "上次检查", closed: "已合上", open: "打开了", loaded: "已装好", noPaper: "没有纸",
+    left_: (n, t) => `剩 ${n} / ${t}`, agoS: (s) => s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分钟前` : `${Math.round(s / 3600)} 小时前`,
+    never: "还没有", checking: "正在连接打印机…", lowBatt: (b) => `电量低（${b}%），该充电了`,
+    lidOpen: "打印机上盖没合上", noRoll: "打印机里没有标签纸",
+    asleep: "打印机已休眠或关机，下面是上次连接时的数据。",
+    noStatus: "还没有状态。打开打印机后按下面的按钮，或者打印一次。"
   },
 };
 let lang = localStorage.lang || (navigator.language.startsWith("zh") ? "zh" : "en");
 const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 const $ = (id) => document.getElementById(id);
 let token = localStorage.token || "";
-let status = null, info = null;
+let status = null, info = null, printerInfo = null;
 let rows = JSON.parse(localStorage.rows || "null") || [["$2.00", "$2.00", "$2.00", "$2.00"]];
 
 function msg(el, text, kind) { const d = $(el); d.innerHTML = ""; if (!text) return; const m = document.createElement("div"); m.className = "msg " + kind; m.textContent = text; d.appendChild(m); }
@@ -207,7 +231,7 @@ function applyLang() {
   $("langBtn").textContent = lang === "zh" ? "English" : "中文";
   document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); });
   $("ssidSelect").options[0] && ($("ssidSelect").options[0].textContent = t("pickNetwork"));
-  drawRows(); drawStatus(); drawApi();
+  drawRows(); drawStatus(); drawApi(); drawPrinter();
 }
 
 function showToken() { $("tokenCard").classList.remove("hidden"); $("app").classList.add("hidden"); }
@@ -217,6 +241,7 @@ function drawStatus() {
   $("devname").textContent = status.name;
   const p = $("printerPill");
   p.textContent = status.printer_connected ? (t("online") + (status.printer ? " · " + status.printer : "")) : t("offline");
+  if (status.printer_battery_percent != null) p.textContent += ` · ${status.printer_battery_percent}%`;
   p.className = "pill " + (status.printer_connected ? "ok" : "bad");
   const px = status.offset_px, mm = (px / 8).toFixed(px % 4 === 0 ? 1 : 3).replace(/0+$/, "").replace(/\.$/, "");
   $("offVal").textContent = px === 0 ? "0 mm" : `${px > 0 ? "+" : "−"}${mm.replace("-", "")} mm`;
@@ -224,6 +249,36 @@ function drawStatus() {
   if (document.activeElement !== $("setName")) $("setName").value = status.name;
   $("setDensity").value = status.density;
   $("fwInfo").textContent = `v${status.version} · ${status.host} · ${status.wifi || "-"}`;
+}
+
+function drawPrinter() {
+  const p = printerInfo, dl = $("prnInfo");
+  dl.innerHTML = "";
+  if (!p) return;
+  const row = (k, v) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v ?? "–"; dl.append(dt, dd); };
+  if (p.battery_percent != null) {
+    const w = document.createElement("span"); const b = document.createElement("span"); b.className = "batt" + (p.battery_low ? " low" : "");
+    const fill = document.createElement("i"); fill.style.width = `calc(${p.battery_percent}% - 2px)`; b.appendChild(fill);
+    w.append(b, `${p.battery_percent}%`); row(t("battery"), w);
+  } else row(t("battery"), null);
+  row(t("lid"), p.lid_closed == null ? null : t(p.lid_closed ? "closed" : "open"));
+  row(t("paper"), p.paper_loaded == null ? null : !p.paper_loaded ? t("noPaper") : (p.roll && p.roll.tag_read ? t("left_", p.roll.remaining, p.roll.total) : t("loaded")));
+  row(t("model"), p.model ? [p.model, p.serial, p.firmware && "v" + p.firmware].filter(Boolean).join(" · ") : null);
+  row(t("lastCheck"), p.checked_s_ago == null ? t("never") : t("agoS", p.checked_s_ago + Math.round((Date.now() - p.fetchedAt) / 1000)));
+  const warn = [];
+  if (p.battery_low) warn.push(t("lowBatt", p.battery_percent));
+  if (p.lid_closed === false) warn.push(t("lidOpen"));
+  if (p.paper_loaded === false) warn.push(t("noRoll"));
+  if (warn.length) msg("prnMsg", warn.join(" · "), "bad");
+  else if (p.checked_s_ago == null) msg("prnMsg", t("noStatus"), "info");
+  else if (!p.fresh && !p.connected) msg("prnMsg", t("asleep"), "info");
+  else msg("prnMsg", "");
+}
+async function loadPrinter(connect) {
+  if (connect) { msg("prnMsg", t("checking"), "info"); $("prnCheck").disabled = true; }
+  try { printerInfo = await api("/api/printer" + (connect ? "?connect=true" : "")); printerInfo.fetchedAt = Date.now(); drawPrinter(); }
+  catch (e) { msg("prnMsg", e.message, "bad"); }
+  finally { $("prnCheck").disabled = false; }
 }
 
 function drawApi() {
@@ -278,7 +333,7 @@ async function preview() {
 
 async function follow(job, el, rowsCount) {
   for (;;) {
-    if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); return; }
+    if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); loadPrinter(false); return; }
     if (job.state === "failed") { msg(el, t("failed") + job.error, "bad"); refresh(); return; }
     msg(el, job.state === "printing" ? t("printing") : t("queued"), "info");
     await new Promise((r) => setTimeout(r, 1000));
@@ -343,10 +398,12 @@ async function boot() {
   try { status = await api("/api/status"); } catch (e) { showToken(); return; }
   $("tokenCard").classList.add("hidden"); $("app").classList.remove("hidden");
   try { const s = await api("/api/settings"); $("showToken").value = s.token; } catch (e) {}
-  drawStatus(); drawApi(); drawRows(); preview();
+  drawStatus(); drawApi(); drawRows(); preview(); loadPrinter(false);
   setInterval(refresh, 5000);
+  setInterval(() => { if (printerInfo) drawPrinter(); }, 30000);
 }
 
+$("prnCheck").onclick = () => loadPrinter(true);
 $("langBtn").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.lang = lang; applyLang(); };
 $("tokenSave").onclick = () => { token = $("tokenInput").value.trim(); localStorage.token = token; boot(); };
 $("scanBtn").onclick = scan;

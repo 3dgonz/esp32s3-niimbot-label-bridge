@@ -34,6 +34,10 @@ input.err{border-color:var(--bad);background:var(--badbg)}
 .nudge{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;margin-top:8px}
 .nudge button{padding:8px 4px}
 .msg{font-size:13px;margin-top:8px;padding:8px 10px;border-radius:8px}
+.prn{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;margin:8px 0}
+.prn dt{color:var(--muted)}.prn dd{margin:0}
+.batt{display:inline-block;width:46px;height:14px;border:2px solid currentColor;border-radius:3px;vertical-align:-2px;margin-right:6px;position:relative}
+.batt i{position:absolute;left:1px;top:1px;bottom:1px;background:var(--ok);border-radius:1px}.batt.low i{background:var(--bad)}
 .msg.ok{background:var(--okbg);color:var(--ok)}.msg.bad{background:var(--badbg);color:var(--bad)}.msg.info{background:var(--warnbg);color:var(--warn)}
 #preview{width:100%;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;background:#fff;display:block}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
@@ -76,6 +80,12 @@ pre{background:var(--bg);padding:10px;border-radius:8px;overflow-x:auto;white-sp
 </section>
 
 <div id="app" class="hidden">
+<section class="card">
+  <h2 data-t="printerTitle"></h2>
+  <dl class="prn" id="prnInfo"></dl>
+  <div id="prnMsg"></div>
+  <button class="small" id="prnCheck" data-t="checkPrinter"></button>
+</section>
 <section class="card">
   <div class="offset">
     <div>
@@ -163,6 +173,13 @@ const T = {
     confirmNewKey: "Make a new key? Clients using the old key will stop working.", pickNetwork: "Pick a network…",
     confirmReboot: "Restart the bridge?", confirmClear: "Clear all labels?", noneFound: "No networks found",
     keyShown: (t) => `Saved. Your access key is ${t}`,
+    printerTitle: "Printer", checkPrinter: "Check printer now", battery: "Battery", lid: "Lid", paper: "Label roll",
+    model: "Model", lastCheck: "Last checked", closed: "closed", open: "open", loaded: "loaded", noPaper: "none",
+    left_: (n, t) => `${n} of ${t} left`, agoS: (s) => s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`,
+    never: "not yet", checking: "Connecting to the printer…", lowBatt: (b) => `Battery low (${b}%): charge the printer`,
+    lidOpen: "The printer lid is open", noRoll: "No label roll in the printer",
+    asleep: "Printer is asleep or off: these values are from the last time it was connected.",
+    noStatus: "No status yet. Press the button (the printer must be on) or print something.",
   },
   zh: {
     tokenTitle: "输入访问密钥", tokenHelp: "在已经登录的设备的“设置”里可以看到；或者长按 BOOT 键 5 秒，重设 Wi-Fi 并生成新密钥。",
@@ -183,13 +200,20 @@ const T = {
     confirmNewKey: "确定换新密钥？用旧密钥的客户端会失效。", pickNetwork: "选择网络…",
     confirmReboot: "确定重启桥接器？", confirmClear: "确定清空所有标签？", noneFound: "没有找到网络",
     keyShown: (t) => `已保存。访问密钥是 ${t}`,
+    printerTitle: "打印机", checkPrinter: "现在检查打印机", battery: "电量", lid: "上盖", paper: "标签纸",
+    model: "型号", lastCheck: "上次检查", closed: "已合上", open: "打开了", loaded: "已装好", noPaper: "没有纸",
+    left_: (n, t) => `剩 ${n} / ${t}`, agoS: (s) => s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分钟前` : `${Math.round(s / 3600)} 小时前`,
+    never: "还没有", checking: "正在连接打印机…", lowBatt: (b) => `电量低（${b}%），该充电了`,
+    lidOpen: "打印机上盖没合上", noRoll: "打印机里没有标签纸",
+    asleep: "打印机已休眠或关机，下面是上次连接时的数据。",
+    noStatus: "还没有状态。打开打印机后按下面的按钮，或者打印一次。"
   },
 };
 let lang = localStorage.lang || (navigator.language.startsWith("zh") ? "zh" : "en");
 const t = (k, ...a) => { const v = T[lang][k]; return typeof v === "function" ? v(...a) : v; };
 const $ = (id) => document.getElementById(id);
 let token = localStorage.token || "";
-let status = null, info = null;
+let status = null, info = null, printerInfo = null;
 let rows = JSON.parse(localStorage.rows || "null") || [["$2.00", "$2.00", "$2.00", "$2.00"]];
 
 function msg(el, text, kind) { const d = $(el); d.innerHTML = ""; if (!text) return; const m = document.createElement("div"); m.className = "msg " + kind; m.textContent = text; d.appendChild(m); }
@@ -209,7 +233,7 @@ function applyLang() {
   $("langBtn").textContent = lang === "zh" ? "English" : "中文";
   document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); });
   $("ssidSelect").options[0] && ($("ssidSelect").options[0].textContent = t("pickNetwork"));
-  drawRows(); drawStatus(); drawApi();
+  drawRows(); drawStatus(); drawApi(); drawPrinter();
 }
 
 function showToken() { $("tokenCard").classList.remove("hidden"); $("app").classList.add("hidden"); }
@@ -219,6 +243,7 @@ function drawStatus() {
   $("devname").textContent = status.name;
   const p = $("printerPill");
   p.textContent = status.printer_connected ? (t("online") + (status.printer ? " · " + status.printer : "")) : t("offline");
+  if (status.printer_battery_percent != null) p.textContent += ` · ${status.printer_battery_percent}%`;
   p.className = "pill " + (status.printer_connected ? "ok" : "bad");
   const px = status.offset_px, mm = (px / 8).toFixed(px % 4 === 0 ? 1 : 3).replace(/0+$/, "").replace(/\.$/, "");
   $("offVal").textContent = px === 0 ? "0 mm" : `${px > 0 ? "+" : "−"}${mm.replace("-", "")} mm`;
@@ -226,6 +251,36 @@ function drawStatus() {
   if (document.activeElement !== $("setName")) $("setName").value = status.name;
   $("setDensity").value = status.density;
   $("fwInfo").textContent = `v${status.version} · ${status.host} · ${status.wifi || "-"}`;
+}
+
+function drawPrinter() {
+  const p = printerInfo, dl = $("prnInfo");
+  dl.innerHTML = "";
+  if (!p) return;
+  const row = (k, v) => { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v ?? "–"; dl.append(dt, dd); };
+  if (p.battery_percent != null) {
+    const w = document.createElement("span"); const b = document.createElement("span"); b.className = "batt" + (p.battery_low ? " low" : "");
+    const fill = document.createElement("i"); fill.style.width = `calc(${p.battery_percent}% - 2px)`; b.appendChild(fill);
+    w.append(b, `${p.battery_percent}%`); row(t("battery"), w);
+  } else row(t("battery"), null);
+  row(t("lid"), p.lid_closed == null ? null : t(p.lid_closed ? "closed" : "open"));
+  row(t("paper"), p.paper_loaded == null ? null : !p.paper_loaded ? t("noPaper") : (p.roll && p.roll.tag_read ? t("left_", p.roll.remaining, p.roll.total) : t("loaded")));
+  row(t("model"), p.model ? [p.model, p.serial, p.firmware && "v" + p.firmware].filter(Boolean).join(" · ") : null);
+  row(t("lastCheck"), p.checked_s_ago == null ? t("never") : t("agoS", p.checked_s_ago + Math.round((Date.now() - p.fetchedAt) / 1000)));
+  const warn = [];
+  if (p.battery_low) warn.push(t("lowBatt", p.battery_percent));
+  if (p.lid_closed === false) warn.push(t("lidOpen"));
+  if (p.paper_loaded === false) warn.push(t("noRoll"));
+  if (warn.length) msg("prnMsg", warn.join(" · "), "bad");
+  else if (p.checked_s_ago == null) msg("prnMsg", t("noStatus"), "info");
+  else if (!p.fresh && !p.connected) msg("prnMsg", t("asleep"), "info");
+  else msg("prnMsg", "");
+}
+async function loadPrinter(connect) {
+  if (connect) { msg("prnMsg", t("checking"), "info"); $("prnCheck").disabled = true; }
+  try { printerInfo = await api("/api/printer" + (connect ? "?connect=true" : "")); printerInfo.fetchedAt = Date.now(); drawPrinter(); }
+  catch (e) { msg("prnMsg", e.message, "bad"); }
+  finally { $("prnCheck").disabled = false; }
 }
 
 function drawApi() {
@@ -280,7 +335,7 @@ async function preview() {
 
 async function follow(job, el, rowsCount) {
   for (;;) {
-    if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); return; }
+    if (job.state === "done") { msg(el, t("printed", rowsCount) + ` · ${(job.ms / 1000).toFixed(1)} s`, "ok"); refresh(); loadPrinter(false); return; }
     if (job.state === "failed") { msg(el, t("failed") + job.error, "bad"); refresh(); return; }
     msg(el, job.state === "printing" ? t("printing") : t("queued"), "info");
     await new Promise((r) => setTimeout(r, 1000));
@@ -345,10 +400,12 @@ async function boot() {
   try { status = await api("/api/status"); } catch (e) { showToken(); return; }
   $("tokenCard").classList.add("hidden"); $("app").classList.remove("hidden");
   try { const s = await api("/api/settings"); $("showToken").value = s.token; } catch (e) {}
-  drawStatus(); drawApi(); drawRows(); preview();
+  drawStatus(); drawApi(); drawRows(); preview(); loadPrinter(false);
   setInterval(refresh, 5000);
+  setInterval(() => { if (printerInfo) drawPrinter(); }, 30000);
 }
 
+$("prnCheck").onclick = () => loadPrinter(true);
 $("langBtn").onclick = () => { lang = lang === "zh" ? "en" : "zh"; localStorage.lang = lang; applyLang(); };
 $("tokenSave").onclick = () => { token = $("tokenInput").value.trim(); localStorage.token = token; boot(); };
 $("scanBtn").onclick = scan;
@@ -381,4 +438,4 @@ boot();
 </body>
 </html>
 )WEBUI";
-static const char OPENAPI_JSON[] = R"WEBUI({"openapi":"3.0.3","info":{"title":"NIIMBOT Label Bridge","version":"2.0.0","description":"Prints 10 x 20 mm labels on a NIIMBOT B1 (43 mm roll, 4 labels per row). Send label texts in fours; the bridge lays them out (long text shrinks and wraps), applies the saved paper offset and prints. Every /api route except /api/info needs the access key in the X-Token header (or Authorization: Bearer, or ?token=)."},"components":{"securitySchemes":{"token":{"type":"apiKey","in":"header","name":"X-Token"}},"schemas":{"Labels":{"type":"object","required":["labels"],"properties":{"labels":{"type":"array","description":"Label texts left to right, row after row. The count must be a multiple of 4 (one printed row = 4 labels) and every label must have text; otherwise the request is refused and nothing prints. A new line in a text starts a new line on the label.","items":{"type":"string"},"minItems":4,"maxItems":100,"example":["$2.00","$2.00","$3.50","$3.50"]},"offset_px":{"type":"integer","minimum":-32,"maximum":32,"description":"Use this paper offset for this job only (8 px = 1 mm). Default: the saved offset."},"offset_mm":{"type":"number","description":"Same as offset_px, in mm."},"density":{"type":"integer","minimum":1,"maximum":5},"wait":{"type":"boolean","default":true,"description":"true: reply when printing finishes. false: reply at once with a job id (202)."}}},"Job":{"type":"object","properties":{"ok":{"type":"boolean"},"job":{"type":"integer"},"state":{"type":"string","enum":["queued","printing","done","failed"]},"rows":{"type":"integer"},"labels":{"type":"integer"},"offset_px":{"type":"integer"},"offset_mm":{"type":"number"},"ms":{"type":"integer"},"error":{"type":"string"},"fits":{"type":"array","items":{"type":"object","properties":{"px":{"type":"integer"},"lines":{"type":"array","items":{"type":"string"}}}}}}},"Error":{"type":"object","properties":{"ok":{"type":"boolean"},"error":{"type":"string"}}}}},"security":[{"token":[]}],"paths":{"/api/info":{"get":{"summary":"Service name and version (no key needed)","security":[],"responses":{"200":{"description":"info"}}}},"/api/status":{"get":{"summary":"Printer link, queue, saved offset and settings","responses":{"200":{"description":"status"}}}},"/api/print":{"post":{"summary":"Print labels, 4 per row","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Labels"}}}},"responses":{"200":{"description":"printed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Job"}}}},"202":{"description":"queued (wait=false)","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Job"}}}},"400":{"description":"refused: wrong count, empty label, unsupported character or text too long","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"503":{"description":"printer not reachable or print failed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}},"/api/preview":{"post":{"summary":"PNG of what /api/print would print (same body), with the paper and label outlines in colour","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Labels"}}}},"responses":{"200":{"description":"image/png"},"400":{"description":"refused, same rules as /api/print"}}}},"/api/test-row":{"post":{"summary":"Print one calibration row: a centre line and 1 mm ticks in each label. If the line is not centred, change the offset.","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"offset_px":{"type":"integer"},"wait":{"type":"boolean"}}}}}},"responses":{"200":{"description":"printed"}}}},"/api/offset":{"get":{"summary":"Saved paper offset","responses":{"200":{"description":"offset"}}},"put":{"summary":"Change and save the paper offset (positive moves the print the same way as on the test row's + side)","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"offset_px":{"type":"integer"},"offset_mm":{"type":"number"},"nudge_px":{"type":"integer","description":"add to the saved offset"}}}}}},"responses":{"200":{"description":"saved"}}}},"/api/jobs/{id}":{"get":{"summary":"State of a recent job","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"job"}}}},"/api/connect":{"post":{"summary":"Connect to the printer now","responses":{"200":{"description":"connected"}}}},"/api/settings":{"get":{"summary":"Settings including the access key","responses":{"200":{"description":"settings"}}},"post":{"summary":"Change name, density, token (or new_token: true), or Wi-Fi (ssid, password; restarts)","responses":{"200":{"description":"saved"}}}},"/api/wifi/scan":{"get":{"summary":"Nearby Wi-Fi networks","responses":{"200":{"description":"networks"}}}},"/api/ota":{"post":{"summary":"Upload new firmware (.bin as the body); restarts","responses":{"200":{"description":"updated"}}}},"/api/reboot":{"post":{"summary":"Restart the bridge","responses":{"200":{"description":"restarting"}}}}}})WEBUI";
+static const char OPENAPI_JSON[] = R"WEBUI({"openapi":"3.0.3","info":{"title":"NIIMBOT Label Bridge","version":"2.1.0","description":"Prints 10 x 20 mm labels on a NIIMBOT B1 (43 mm roll, 4 labels per row). Send label texts in fours; the bridge lays them out (long text shrinks and wraps), applies the saved paper offset and prints. Every /api route except /api/info needs the access key in the X-Token header (or Authorization: Bearer, or ?token=)."},"components":{"securitySchemes":{"token":{"type":"apiKey","in":"header","name":"X-Token"}},"schemas":{"Labels":{"type":"object","required":["labels"],"properties":{"labels":{"type":"array","description":"Label texts left to right, row after row. The count must be a multiple of 4 (one printed row = 4 labels) and every label must have text; otherwise the request is refused and nothing prints. A new line in a text starts a new line on the label.","items":{"type":"string"},"minItems":4,"maxItems":100,"example":["$2.00","$2.00","$3.50","$3.50"]},"offset_px":{"type":"integer","minimum":-32,"maximum":32,"description":"Use this paper offset for this job only (8 px = 1 mm). Default: the saved offset."},"offset_mm":{"type":"number","description":"Same as offset_px, in mm."},"density":{"type":"integer","minimum":1,"maximum":5},"wait":{"type":"boolean","default":true,"description":"true: reply when printing finishes. false: reply at once with a job id (202)."}}},"Job":{"type":"object","properties":{"ok":{"type":"boolean"},"job":{"type":"integer"},"state":{"type":"string","enum":["queued","printing","done","failed"]},"rows":{"type":"integer"},"labels":{"type":"integer"},"offset_px":{"type":"integer"},"offset_mm":{"type":"number"},"ms":{"type":"integer"},"error":{"type":"string"},"fits":{"type":"array","items":{"type":"object","properties":{"px":{"type":"integer"},"lines":{"type":"array","items":{"type":"string"}}}}}}},"Error":{"type":"object","properties":{"ok":{"type":"boolean"},"error":{"type":"string"}}}}},"security":[{"token":[]}],"paths":{"/api/info":{"get":{"summary":"Service name and version (no key needed)","security":[],"responses":{"200":{"description":"info"}}}},"/api/status":{"get":{"summary":"Printer link, battery summary, queue, saved offset and settings","responses":{"200":{"description":"status"}}}},"/api/printer":{"get":{"summary":"Printer battery, lid, paper, label roll, model, serial and firmware","description":"Reads live values when the printer is already connected and idle. Otherwise returns the last values it reported, with checked_s_ago; it does not wake or connect to the printer unless connect=true. Use battery_low or warnings to remind someone to charge it. The B1 reports battery in four steps (25, 50, 75, 100). roll counts come from the roll's RFID tag. null means the printer has not reported that value.","parameters":[{"name":"connect","in":"query","required":false,"schema":{"type":"boolean","default":false},"description":"Scan for and connect to the printer first (takes up to about 10 s; the printer must be on)."}],"responses":{"200":{"description":"printer status","content":{"application/json":{"schema":{"type":"object","properties":{"connected":{"type":"boolean"},"busy":{"type":"boolean","description":"a job is printing or waiting; values are not refreshed"},"fresh":{"type":"boolean","description":"read from the printer during this request"},"checked_s_ago":{"type":"integer","nullable":true},"name":{"type":"string","nullable":true},"model":{"type":"string","nullable":true},"serial":{"type":"string","nullable":true},"firmware":{"type":"string","nullable":true},"hardware":{"type":"string","nullable":true},"battery_percent":{"type":"integer","nullable":true},"battery_low":{"type":"boolean","description":"true at 25% or less","nullable":true},"lid_closed":{"type":"boolean","nullable":true},"paper_loaded":{"type":"boolean","nullable":true},"roll":{"type":"object","properties":{"tag_read":{"type":"boolean"},"total":{"type":"integer"},"used":{"type":"integer"},"remaining":{"type":"integer"},"barcode":{"type":"string"},"serial":{"type":"string"}}},"warnings":{"type":"array","items":{"type":"string"},"description":"plain-English problems to pass on, e.g. battery low"}}}}}}}}},"/api/print":{"post":{"summary":"Print labels, 4 per row","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Labels"}}}},"responses":{"200":{"description":"printed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Job"}}}},"202":{"description":"queued (wait=false)","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Job"}}}},"400":{"description":"refused: wrong count, empty label, unsupported character or text too long","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}},"503":{"description":"printer not reachable or print failed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}}}}},"/api/preview":{"post":{"summary":"PNG of what /api/print would print (same body), with the paper and label outlines in colour","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Labels"}}}},"responses":{"200":{"description":"image/png"},"400":{"description":"refused, same rules as /api/print"}}}},"/api/test-row":{"post":{"summary":"Print one calibration row: a centre line and 1 mm ticks in each label. If the line is not centred, change the offset.","requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"offset_px":{"type":"integer"},"wait":{"type":"boolean"}}}}}},"responses":{"200":{"description":"printed"}}}},"/api/offset":{"get":{"summary":"Saved paper offset","responses":{"200":{"description":"offset"}}},"put":{"summary":"Change and save the paper offset (positive moves the print the same way as on the test row's + side)","requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","properties":{"offset_px":{"type":"integer"},"offset_mm":{"type":"number"},"nudge_px":{"type":"integer","description":"add to the saved offset"}}}}}},"responses":{"200":{"description":"saved"}}}},"/api/jobs/{id}":{"get":{"summary":"State of a recent job","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"job"}}}},"/api/connect":{"post":{"summary":"Connect to the printer now","responses":{"200":{"description":"connected"}}}},"/api/settings":{"get":{"summary":"Settings including the access key","responses":{"200":{"description":"settings"}}},"post":{"summary":"Change name, density, token (or new_token: true), or Wi-Fi (ssid, password; restarts)","responses":{"200":{"description":"saved"}}}},"/api/wifi/scan":{"get":{"summary":"Nearby Wi-Fi networks","responses":{"200":{"description":"networks"}}}},"/api/ota":{"post":{"summary":"Upload new firmware (.bin as the body); restarts","responses":{"200":{"description":"updated"}}}},"/api/reboot":{"post":{"summary":"Restart the bridge","responses":{"200":{"description":"restarting"}}}}}})WEBUI";

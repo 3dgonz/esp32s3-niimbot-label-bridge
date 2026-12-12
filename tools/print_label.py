@@ -9,6 +9,7 @@ Labels (4 per row, laid out by the bridge, with the saved paper offset):
   python3 tools/print_label.py --offset                 # show the saved paper offset
   python3 tools/print_label.py --offset 24              # save a new offset (px, 8 px = 1 mm)
   python3 tools/print_label.py --nudge -4               # move it 0.5 mm the other way
+  python3 tools/print_label.py --printer                # battery, lid, paper, label roll
 
 Raw bitmaps (the tool renders, the bridge prints as-is, no offset applied):
   python3 tools/print_label.py label.png
@@ -186,6 +187,8 @@ def main() -> None:
     p.add_argument("--offset", nargs="?", const="show", metavar="PX",
                    help="show the saved paper offset, or save a new one in px (8 px = 1 mm)")
     p.add_argument("--nudge", type=int, metavar="PX", help="change the saved offset by this many px")
+    p.add_argument("--printer", action="store_true",
+                   help="show battery, lid, paper and label roll (add --connect to wake the link first)")
     p.add_argument("--text", help="print text instead of an image (\\n for new lines)")
     p.add_argument("--price", help="price label, for example $2.00 (big and centred)")
     p.add_argument("--name", help="optional product name above the price (with --price)")
@@ -210,6 +213,13 @@ def main() -> None:
     if not args.token:
         sys.exit("Set NIIM_BRIDGE_TOKEN or pass --token")
 
+    if args.printer:
+        path = "/api/printer?connect=true" if args.connect else "/api/printer"
+        result = request(args.bridge, args.token, "GET", path)
+        print(json.dumps(result, indent=2))
+        for w in result.get("warnings", []):
+            print("WARNING: " + w, file=sys.stderr)
+        return
     if args.status:
         print(json.dumps(request(args.bridge, args.token, "GET", "/status"), indent=2))
         return
