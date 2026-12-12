@@ -113,6 +113,19 @@ def render_price(price: str, name: str | None, length: int, font_path: str | Non
     return img
 
 
+PX_PER_MM = 8  # 203 dpi
+
+
+def render_one_label(price: str, name: str | None) -> Image.Image:
+    """One 40 x 20 mm label on the 384 px head: centred, 32 px each side, 160 rows, upright text."""
+    label_w = 40 * PX_PER_MM          # 320 px
+    label_h = 20 * PX_PER_MM          # 160 rows
+    left = (WIDTH_PX - label_w) // 2  # 32 px each side
+    img = Image.new("L", (WIDTH_PX, label_h), 255)
+    img.paste(render_cell(price, name, label_w, label_h, DEFAULT_BOLD_FONT), (left, 0))
+    return img
+
+
 def to_bits(img: Image.Image, threshold: int | None) -> tuple[int, bytes]:
     if threshold is None:
         bw = img.convert("1")                       # Floyd-Steinberg dithering
@@ -149,6 +162,7 @@ def main() -> None:
     p.add_argument("--height", type=int, help="label length along the paper in px (default 120 horizontal, 160 vertical; 8 px = 1 mm)")
     p.add_argument("--cells", type=int, default=1, help="split the 48 mm row into N labels, each with the same price (1, 2 or 4)")
     p.add_argument("--vertical", action="store_true", help="turn each label's text 90 degrees (tall labels side by side)")
+    p.add_argument("--stack", type=int, help="N labels stacked along the paper: 40x20 mm, 25 mm pitch, upright text")
     p.add_argument("--size", type=int, default=40, help="text font size in px (default 40)")
     p.add_argument("--font", help="path to a .ttf font for --text")
     p.add_argument("--threshold", type=int, help="black/white threshold 0-255 instead of dithering")
@@ -171,6 +185,19 @@ def main() -> None:
         print(json.dumps(request(args.bridge, args.token, "POST", "/connect"), indent=2))
         return
 
+    if args.price is not None and args.stack:
+        # One job per label: the printer stops at its own label gap between jobs.
+        label = render_one_label(args.price, args.name)
+        rows, packed = to_bits(label, args.threshold)
+        if args.preview:
+            bw = Image.frombytes("1", (WIDTH_PX, rows), bytes(b ^ 0xFF for b in packed))
+            bw.save(args.preview)
+            print(f"preview saved: {args.preview} ({WIDTH_PX}x{rows})")
+            return
+        for n in range(args.stack):
+            query = f"/print?rows={rows}&density={args.density}&label={args.label}"
+            print(f"label {n + 1}/{args.stack}:", json.dumps(request(args.bridge, args.token, "POST", query, packed)))
+        return
     if args.price is not None:
         if args.cells not in (1, 2, 4):
             p.error("--cells must be 1, 2 or 4")
