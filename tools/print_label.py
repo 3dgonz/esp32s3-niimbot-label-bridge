@@ -70,11 +70,14 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, max_h: int, font_
     return font, right - left, bottom - top
 
 
+PRICE_FILL = 0.72  # price uses this share of the label, so it keeps a clear border
+
+
 def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | None) -> Image.Image:
     """One label, upright: optional product name on top, big centred price below."""
     img = Image.new("L", (w, h), 255)
     draw = ImageDraw.Draw(img)
-    margin = 4 if w < 200 or h < 200 else 8
+    margin = 8
     top_used = margin
 
     if name:
@@ -83,7 +86,8 @@ def render_cell(price: str, name: str | None, w: int, h: int, font_path: str | N
         top_used += nh + margin
 
     avail_h = h - top_used - margin
-    price_font, pw, ph = fit_font(draw, price, w - 2 * margin, avail_h, font_path or DEFAULT_BOLD_FONT)
+    price_font, pw, ph = fit_font(draw, price, int((w - 2 * margin) * PRICE_FILL), int(avail_h * PRICE_FILL),
+                                  font_path or DEFAULT_BOLD_FONT)
     draw.text(((w - pw) // 2, top_used + (avail_h - ph) // 2), price, fill=0, font=price_font)
     return img
 
