@@ -1,0 +1,5 @@
+firmware/niimbot_bridge/secrets.h
+build/
+__pycache__/
+*.pyc
+.venv/
